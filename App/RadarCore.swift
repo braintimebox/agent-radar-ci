@@ -78,6 +78,7 @@ struct WatchGroup: Codable, Identifiable {
     var id = UUID()
     var name: String
     var members: Set<String> = []
+    var collectionSlug: String? = nil
 }
 struct Preferences: Codable {
     var pins: Set<String> = ["agent/dots","agent/grok bot","agent/muse","agent/hermes","agent/openbot","agent/openhuman","agent/nubobot"]
@@ -91,6 +92,22 @@ struct Preferences: Codable {
     var hfUsername = ""
     var hfBookmarks: [String: HFEntry] = [:]
     var hfGroupEntries: [String: HFEntry] = [:]
+    mutating func importList(_ collection: HFCollection) {
+        let items = collection.uniqueEntries
+        for item in items { hfGroupEntries[item.id] = item }
+        let ids = Set(items.map(\.id))
+        if let i = groups.firstIndex(where: { $0.collectionSlug == collection.slug }) {
+            groups[i].members.formUnion(ids)
+        } else {
+            var title = collection.title
+            var suffix = 2
+            while groups.contains(where: { $0.name == title }) {
+                title = collection.title + " (" + String(suffix) + ")"
+                suffix += 1
+            }
+            groups.append(WatchGroup(name: title, members: ids, collectionSlug: collection.slug))
+        }
+    }
     static func migrate(_ data: Data?) -> Preferences {
         guard let data, let old = try? JSONDecoder().decode(LegacyPrefs.self, from: data) else { return Preferences() }
         var p = Preferences()

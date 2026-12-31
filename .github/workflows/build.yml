@@ -1,4 +1,4 @@
-name: Agent Radar IPA A4.3.2
+name: Agent Radar IPA A4.3.3
 on:
   push:
     branches: [main]
@@ -17,7 +17,7 @@ jobs:
       - run: bash build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: AgentRadar-A4.3.2
+          name: AgentRadar-A4.3.3
           path: |
             AgentRadar.ipa
             AgentRadar.ipa.sha256
@@ -35,9 +35,12 @@ jobs:
           xcrun simctl launch "$device" com.braintimebox.agentradar
           sleep 3
           xcrun simctl io "$device" screenshot radar-preview.png
+          xcrun simctl launch --terminate-running-process "$device" com.braintimebox.agentradar -checkMarks
+          sleep 3
+          xcrun simctl io "$device" screenshot radar-marks.png
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('radar-preview.png') != '' }}
         with:
           name: radar-preview
-          path: radar-preview.png
+          path: radar-*.png
           retention-days: 1

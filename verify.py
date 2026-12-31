@@ -37,11 +37,20 @@ for filename in ('Icon120.png','Icon180.png','Icon1024.png'):
     assert (icon/filename).read_bytes()[:8] == b'\x89PNG\r\n\x1a\n'
 print('A4.3.1 visual resource gates OK')
 assert 'BrandMark(name: product.name' in source and 'Text(String(product.name.prefix' not in source
-assert 'Picker("Критерий"' in source and 'Снимок  ☰' in source
+assert 'Picker("Критерий"' in source and 'Настройки рейтинга' in source
 assert source.index('Section("Hot")') < source.index('Section("Favorites")') < source.index('Section("Datasets")')
 assert 'trendingScore' in hf and 'hf-hot.v1.json' in source
 for mark in pathlib.Path('App/Assets.xcassets').glob('brand-*.imageset/mark.png'):
     data=mark.read_bytes()
     assert data[:8]==b'\x89PNG\r\n\x1a\n' and data[25]==6
-assert len(list(pathlib.Path('App/Assets.xcassets').glob('brand-*.imageset/mark.png'))) == 13
+assert len(list(pathlib.Path('App/Assets.xcassets').glob('brand-*.imageset/mark.png'))) == 15
 print('A4.3.2 layout and transparent brand asset gates OK')
+import re
+marks=pathlib.Path('App/BrandMark.swift').read_text()
+names={r['name'].lower() for r in rows}|{'openbot','openhuman','nubobot'}
+mapped=re.findall(r'^        "([^"]+)": ',marks,re.M)
+assert set(mapped)==names|{'hugging face'} and len(set(mapped))==len(mapped)
+for asset in re.findall(r'^        "[^"]+": "([^"]+)",',marks,re.M):
+    assert pathlib.Path('App/Assets.xcassets/brand-'+asset+'.imageset/mark.png').is_file()
+assert '.id(benchmark.rawValue + String(metric))' in source and '@AppStorage("personalMetric.v1")' in source
+print('All',len(names),'catalog items mapped')

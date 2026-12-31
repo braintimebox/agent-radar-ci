@@ -3,7 +3,17 @@ import Observation
 
 @main struct RadarApp: App {
     var body: some Scene {
-        WindowGroup { Radar().preferredColorScheme(.dark).tint(.mint) }
+        WindowGroup {
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-checkMarks") {
+                MarkCheck().preferredColorScheme(.dark)
+            } else {
+                Radar().preferredColorScheme(.dark).tint(.mint)
+            }
+            #else
+            Radar().preferredColorScheme(.dark).tint(.mint)
+            #endif
+        }
     }
 }
 
@@ -94,13 +104,7 @@ import Observation
         }
     }
     func importCollection(_ collection: HFCollection) {
-        let entries = collection.uniqueEntries
-        for entry in entries { prefs.hfGroupEntries[entry.id] = entry }
-        if let i = prefs.groups.firstIndex(where: { $0.name == collection.title }) {
-            prefs.groups[i].members.formUnion(entries.map(\.id))
-        } else {
-            prefs.groups.append(WatchGroup(name: collection.title, members: Set(entries.map(\.id))))
-        }
+        prefs.importList(collection)
         save()
     }
     func connect(_ raw: String) async {
@@ -153,7 +157,7 @@ enum RadarSheet: Identifiable {
     @State private var store = RadarStore()
     @State private var tab = RadarTab.agents
     @State private var sheet: RadarSheet?
-    @State private var personalMetric = 0
+    @AppStorage("personalMetric.v1") private var personalMetric = 0
     @State private var hfFilter = "All"
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
@@ -230,7 +234,9 @@ enum RadarSheet: Identifiable {
             HStack {
                 Text(benchmark.rawValue + " · " + benchmark.snapshot.replacingOccurrences(of: ".2026", with: ".26"))
                 Spacer()
-                Button("Снимок  ☰") { sheet = .settings }
+                Button { sheet = .settings } label: {
+                    Label("Настройки", systemImage: "slider.horizontal.3")
+                }.accessibilityLabel("Настройки рейтинга")
             }.font(.caption).foregroundStyle(.secondary)
             if !store.catalogLoaded { Text("Нет каталога").font(.caption).foregroundStyle(.orange) }
             if rows.isEmpty {
@@ -259,7 +265,7 @@ enum RadarSheet: Identifiable {
                             }
                         }
                     }
-                }
+                }.id(benchmark.rawValue + String(metric))
             }
         }.padding(.horizontal, 16).background(Color.black)
     }
@@ -285,13 +291,16 @@ enum RadarSheet: Identifiable {
             Button { sheet = .detail(product.id) } label: {
                 HStack {
                     BrandMark(name: product.name, fallback: product.kind == .model ? "cpu" : "person.crop.circle")
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(product.name).font(.subheadline.bold()).lineLimit(2)
-                        Text(product.name == "Muse" ? "Meta · " + (store.prefs.wonder ? "Wonder" : "Spark") : product.info)
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        if product.name == "Muse" {
+                            Text(store.prefs.wonder ? "Meta · Wonder" : "Meta · Spark").font(.caption).foregroundStyle(.secondary)
+                        } else if product.info != benchmark.rawValue {
+                            Text(product.info).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
                     }
                     Spacer()
-                    Text(product.result(benchmark, wonder: store.prefs.wonder)?.format(metric) ?? "—")
+                    Text(product.result(benchmark, wonder: store.prefs.wonder)?.format(metric) ?? "—").fixedSize(horizontal: true, vertical: false)
                         .font(.title3.weight(.semibold)).monospacedDigit()
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -308,12 +317,12 @@ enum RadarSheet: Identifiable {
                 NavigationLink {
                     List {
                         ForEach(store.products.filter { store.prefs.pins.contains($0.id) }) { p in
-                            Button { sheet = .detail(p.id) } label: { Label(p.name, systemImage: p.kind == .model ? "cpu" : "star") }
+                            Button { sheet = .detail(p.id) } label: { ProductLabel(product: p) }
                         }
-                        ForEach(store.prefs.hfBookmarks.values.sorted { $0.repo < $1.repo }) { entry in hfRow(entry) }
-                    }.navigationTitle("Избранное").toolbar(.visible, for: .navigationBar)
+                        ForEach(store.hfFavorites) { entry in hfRow(entry) }
+                    }.buttonStyle(.plain).navigationTitle("Избранное").toolbar(.visible, for: .navigationBar)
                 } label: {
-                    HStack { Label("Избранное", systemImage: "star.fill"); Spacer(); Text(String(store.prefs.pins.count + store.prefs.hfBookmarks.count)).foregroundStyle(.secondary) }
+                    HStack { Label("Избранное", systemImage: "star.fill"); Spacer(); Text(String(store.products.filter { store.prefs.pins.contains($0.id) }.count + store.hfFavorites.count)).foregroundStyle(.secondary) }
                 }
                 NavigationLink { hfLibrary } label: {
                     HStack {
@@ -329,7 +338,7 @@ enum RadarSheet: Identifiable {
                     NavigationLink {
                         List {
                             ForEach(store.products.filter { group.members.contains($0.id) }) { p in
-                                Button(p.name) { sheet = .detail(p.id) }
+                                Button { sheet = .detail(p.id) } label: { ProductLabel(product: p) }.buttonStyle(.plain)
                             }
                             ForEach(groupHF(group)) { entry in hfRow(entry) }
                         }.navigationTitle(group.name).toolbar(.visible, for: .navigationBar)
@@ -337,7 +346,7 @@ enum RadarSheet: Identifiable {
                         HStack { Label(group.name, systemImage: "folder"); Spacer(); Text(String(group.members.count)).foregroundStyle(.secondary) }
                     }
                 }
-                Button { sheet = .group } label: { Label("Создать список", systemImage: "plus.circle") }
+                if store.prefs.groups.isEmpty { Button { sheet = .group } label: { Label("Создать список", systemImage: "plus.circle") } }
                 if let collections = store.snapshot?.collections, !collections.isEmpty {
                     Menu {
                         ForEach(collections) { collection in
@@ -349,7 +358,7 @@ enum RadarSheet: Identifiable {
             Section {
                 NavigationLink {
                     List(store.products.filter { $0.kind == .memory && !store.prefs.hidden.contains($0.id) }) { p in
-                        Button(p.name) { sheet = .detail(p.id) }
+                        Button { sheet = .detail(p.id) } label: { ProductLabel(product: p) }.buttonStyle(.plain)
                     }.navigationTitle("Memory").toolbar(.visible, for: .navigationBar)
                 } label: { Label("Memory", systemImage: "memorychip") }
             }
@@ -369,7 +378,7 @@ enum RadarSheet: Identifiable {
             }
             Section("Favorites") {
                 Picker("Тип", selection: $hfFilter) {
-                    Text("All").tag("All"); Text("Models").tag("model"); Text("Spaces").tag("space")
+                    Text("Все").tag("All"); Text("Models").tag("model"); Text("Spaces").tag("space")
                 }.pickerStyle(.segmented)
                 if store.prefs.hfUsername.isEmpty {
                     Button("Подключить профиль HF") { sheet = .connect }
@@ -410,7 +419,12 @@ enum RadarSheet: Identifiable {
                     BrandMark(name: entry.repo, fallback: entry.type == "dataset" ? "cylinder" : entry.type == "space" ? "app" : "cpu", size: 32)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(entry.repo).font(.subheadline.weight(.semibold))
-                        Text(subtitle ?? entry.type.capitalized).font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 4) {
+                            if store.snapshot?.likes.contains(entry) == true {
+                                Image(systemName: "heart.fill").foregroundStyle(.pink).accessibilityLabel("Лайк на Hugging Face")
+                            }
+                            Text(subtitle ?? entry.type.capitalized)
+                        }.font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())
@@ -432,7 +446,7 @@ enum RadarSheet: Identifiable {
             }
             Section("Возврат скрытых") {
                 ForEach(store.products.filter { store.prefs.hidden.contains($0.id) }) { p in
-                    Button(p.name) { store.prefs.hidden.remove(p.id); store.save() }
+                    Button { store.prefs.hidden.remove(p.id); store.save() } label: { ProductLabel(product: p) }
                 }
             }
             Section("Данные") {
@@ -454,14 +468,22 @@ struct AddProductView: View {
             Section("Доступные") {
                 ForEach(store.products.filter { (kind == nil || $0.kind == kind) && (search.isEmpty || $0.searchText.localizedCaseInsensitiveContains(search)) }) { p in
                     if kind == nil {
-                        NavigationLink(p.name) { ProductDetailView(store: store, id: p.id) }
+                        NavigationLink { ProductDetailView(store: store, id: p.id) } label: { ProductLabel(product: p) }
                     } else {
                         Button {
                             store.add(p)
                             dismiss()
                         } label: {
-                            HStack { Text(p.name); Spacer(); Image(systemName: store.prefs.pins.contains(p.id) ? "checkmark" : "plus.circle") }
-                        }
+                            HStack {
+                                ProductLabel(product: p)
+                                Spacer()
+                                if p.kind == .agent && !Ranking.agents([p], store.prefs).contains(where: { $0.id == p.id }) && !store.prefs.hidden.contains(p.id) {
+                                    Text("Только Watchlist").font(.caption).foregroundStyle(.secondary)
+                                }
+                                Image(systemName: store.prefs.pins.contains(p.id) ? "star.fill" : "plus.circle")
+                                    .foregroundStyle(store.prefs.pins.contains(p.id) ? Color.yellow : Color.mint)
+                            }
+                        }.buttonStyle(.plain).disabled(store.prefs.pins.contains(p.id))
                     }
                 }
             }
@@ -472,7 +494,7 @@ struct AddProductView: View {
                 }
             }
         }.searchable(text: $search, prompt: "Название агента или модели")
-        .navigationTitle("Выбрать").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
+        .navigationTitle(kind == nil ? "Поиск" : "В избранное").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
     }
 }
 
@@ -484,6 +506,7 @@ struct ProductDetailView: View {
         List {
             if let product = store.products.first(where: { $0.id == id }) {
                 Section {
+                    ProductLabel(product: product)
                     Text(product.info)
                     if product.name == "Muse" {
                         Picker("Конфигурация", selection: Binding(get: { store.prefs.wonder }, set: { store.prefs.wonder = $0; store.save() })) {
@@ -513,7 +536,7 @@ struct ProductDetailView: View {
                     }
                 }
             }
-        }.navigationTitle(store.products.first(where: { $0.id == id })?.name ?? "Детали")
+        }.navigationTitle("Детали").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
     }
 }
@@ -578,7 +601,10 @@ struct HFDetailView: View {
                 if let error { Text(error).font(.caption).foregroundStyle(.orange) }
             }
             Section {
-                Button(store.prefs.hfBookmarks[entry.id] == nil ? "В избранное" : "Убрать из избранного") { store.bookmark(entry) }
+                if store.snapshot?.likes.contains(entry) == true {
+                    Label("Лайк на Hugging Face", systemImage: "heart.fill")
+                }
+                Button(store.prefs.hfBookmarks[entry.id] == nil ? "Сохранить локально" : "Убрать локальную звезду") { store.bookmark(entry) }
                 ForEach(store.prefs.groups) { group in
                     Button {
                         if !group.members.contains(entry.id) { store.prefs.hfGroupEntries[entry.id] = entry }

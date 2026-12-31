@@ -51,3 +51,10 @@ var rankPrefs = Preferences(); rankPrefs.pins = []
 let longRank = Ranking.agents(catalog, rankPrefs, metric: 2)
 let longScores = longRank.compactMap { $0.result(.personal, wonder: false)?.values[2] }
 check(longScores == longScores.sorted(by: >), "Long-session ranking uses selected metric")
+var lists = Preferences()
+lists.groups.append(WatchGroup(name: collection.title))
+lists.importList(collection)
+lists.importList(collection)
+check(lists.groups.count == 2 && lists.groups[0].members.isEmpty && lists.groups[1].members.count == 2, "Repeated import preserves unrelated same-name list")
+let pre433 = try JSONDecoder().decode(WatchGroup.self, from: Data(#"{"id":"229CC72B-4A11-4DA0-B805-AC6DCE015F60","name":"Old","members":[]}"#.utf8))
+check(pre433.collectionSlug == nil, "Existing lists remain readable")
