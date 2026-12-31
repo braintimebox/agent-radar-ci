@@ -112,3 +112,14 @@ for count in 0...10 {
     let sections = ArenaBoard.sections(expanded, sample)
     check(sections.favorites.count == min(count,3) && sections.top.count == 10-min(count,3) && Set((sections.favorites + sections.top).map(\.id)).count == 10, "No duplicates with \(count) pins")
 }
+let flash = expanded.first { $0.name == "DeepSeek V4.1 Flash" }!
+check(ArenaBoard.rank(flash) == 30 && ArenaBoard.score(flash) == 1154, "Flash outside top ten")
+check(expanded.filter { $0.kind == .model }.allSatisfy { ArenaBoard.score($0) != nil && ArenaBoard.rank($0) != nil }, "All bundled model scores")
+var screenshotPrefs = Preferences()
+screenshotPrefs.pins = [board[0].id, board[1].id, flash.id]
+let screen = ArenaBoard.sections(expanded, screenshotPrefs)
+check(screen.favorites.compactMap(ArenaBoard.rank) == [1,2,30] && screen.top.compactMap(ArenaBoard.rank) == Array(3...9), "Screenshot 3 + 7 ranks")
+let videoURLs = try HFQuery(name:"demo",tasks:[.video,.text]).urls()
+check(videoURLs.allSatisfy { $0.absoluteString.contains("sort=trendingScore") && $0.absoluteString.contains("direction=-1") }, "Search and tasks keep Hot order")
+let trending = try JSONDecoder().decode([HFTrendingModel].self, from: Data(#"[{"id":"a","trendingScore":1},{"id":"b","trendingScore":42},{"id":"a","trendingScore":2}]"#.utf8))
+check(HFTrendingModel.mergeHot(trending).map(\.id) == ["b","a"], "Merge by trend without repeats")

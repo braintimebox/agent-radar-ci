@@ -165,6 +165,11 @@ enum Ranking {
         products.sorted { a,b in
             let ap = prefs.pins.contains(a.id), bp = prefs.pins.contains(b.id)
             if ap != bp { return ap }
+            if benchmark == .models {
+                let left = ArenaBoard.rank(a) ?? Int.max
+                let right = ArenaBoard.rank(b) ?? Int.max
+                if left != right { return left < right }
+            }
             func score(_ p: Product) -> Double? {
                 guard let values = p.result(benchmark, wonder: prefs.wonder)?.values, values.indices.contains(metric) else { return nil }
                 return values[metric]
@@ -199,9 +204,27 @@ enum ArenaBoard {
         ("Gemini 4 Carbon", "High"), ("GPT-6.3 Astra", "Medium"),
         ("Claude Sonnet 5.5", "Max"), ("Gemini Helium", "xHigh")
     ]
+    static let snapshot: [String: (rank: Int, score: Int, slug: String)] = [
+        order[0].0: (1, 1441, "claude-fable-5.2-max-n8f7"),
+        order[1].0: (2, 1395, "gpt-6.3-astra-max-uaqj"),
+        order[2].0: (3, 1383, "claude-opus-5.5-max-5ba8"),
+        order[3].0: (4, 1380, "claude-opus-5.6-high-qen5"),
+        order[4].0: (5, 1349, "claude-sonnet-5.6-max-nu6n"),
+        order[5].0: (6, 1336, "gemini-4-neon-xhigh-m0ck"),
+        order[6].0: (7, 1313, "gemini-4-carbon-high-pzpi"),
+        order[7].0: (8, 1309, "gpt-6.3-astra-medium-vw98"),
+        order[8].0: (9, 1308, "claude-sonnet-5.5-max-xauo"),
+        order[9].0: (10, 1284, "gemini-helium-xhigh-u26j"),
+        "GPT-6.1 Terra": (27, 1166, "gpt-6.1-terra-medium-nr2b"),
+        "DeepSeek V4.1 Flash": (30, 1154, "deepseek-v4.1-flash-20261214-max-tp2u"),
+        "Claude Haiku 5.5": (36, 1112, "claude-haiku-5.5-high-p4jh"),
+        "GPT-6 Luna": (69, 1014, "gpt-6-luna-low-v76v"),
+    ]
     static func rank(_ p: Product) -> Int? {
-        guard p.kind == .model, let i = order.firstIndex(where: { Product.key($0.0, .model) == p.id }) else { return nil }
-        return i + 1
+        p.kind == .model ? snapshot[p.name]?.rank : nil
+    }
+    static func score(_ p: Product) -> Int? {
+        p.kind == .model ? snapshot[p.name]?.score : nil
     }
     static func complete(_ products: [Product]) -> [Product] {
         let ids = Set(products.map(\.id))

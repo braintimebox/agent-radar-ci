@@ -58,6 +58,11 @@ struct HFTrendingModel: Codable, Identifiable {
     let pipeline_tag: String?
     struct Counts: Codable { let total: Int? }
     var safetensors: Counts? = nil
+    var trendingScore: Double? = nil
+    static func mergeHot(_ input: [HFTrendingModel]) -> [HFTrendingModel] {
+        var seen = Set<String>()
+        return input.sorted { ($0.trendingScore ?? -1) > ($1.trendingScore ?? -1) }.filter { seen.insert($0.id).inserted }
+    }
     var sizeLabel: String? {
         guard let n = safetensors?.total, n > 0 else { return nil }
         let unit = n >= 1_000_000_000 ? 1_000_000_000.0 : 1_000_000.0
@@ -231,10 +236,11 @@ struct HFQuery: Hashable {
     func url(use: HFUse = .any) throws -> URL {
         var items = [URLQueryItem(name: "limit", value: "30")]
         if !term.isEmpty { items.append(.init(name: "search", value: term)) }
-        else { items.append(.init(name: "sort", value: "trendingScore")) }
+        items.append(.init(name: "sort", value: "trendingScore"))
+        items.append(.init(name: "direction", value: "-1"))
         if let tag = use.tag { items.append(.init(name: "pipeline_tag", value: tag)) }
         if let range = scale.bounds { items.append(.init(name: "num_parameters", value: range)) }
-        for field in ["pipeline_tag", "safetensors", "likes"] {
+        for field in ["pipeline_tag", "safetensors", "likes", "trendingScore"] {
             items.append(.init(name: "expand", value: field))
         }
         var c = URLComponents(url: try HFClient().endpoint("models", query: items), resolvingAgainstBaseURL: false)!

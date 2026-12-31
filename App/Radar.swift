@@ -41,7 +41,7 @@ import Observation
         prefs.removeLegacySeed()
         #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-seedModels") {
-            for product in base where [2, 4, 8].contains(ArenaBoard.rank(product) ?? 0) { prefs.pins.insert(product.id) }
+            for product in base where [1, 2, 30].contains(ArenaBoard.rank(product) ?? 0) { prefs.pins.insert(product.id) }
         }
         #endif
         let cached = DiskStore.load(HFSnapshot.self, Self.cacheKey)
@@ -308,9 +308,14 @@ enum RadarSheet: Identifiable {
                 HStack(spacing: 8) {
                     Text(rank.map { String($0) } ?? "–").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).frame(width: 21)
                     BrandMark(name: p.name, fallback: "cpu", size: 31)
-                    Text(p.name.replacingOccurrences(of: " · Max", with: "")).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.74)
-                    Spacer(minLength: 1)
-                    Text(p.info + (p.name == "Gemini Helium" ? "¹" : "")).font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(p.name.replacingOccurrences(of: " · Max", with: "")).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.74)
+                        Text(p.info + (p.name == "Gemini Helium" ? "¹" : "")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 3)
+                    Text(ArenaBoard.score(p).map { String($0) } ?? "—")
+                        .font(.headline.weight(.semibold)).monospacedDigit().fixedSize()
+                        .accessibilityLabel("Индекс " + (ArenaBoard.score(p).map { String($0) } ?? "неизвестен"))
                 }.frame(maxHeight: .infinity).contentShape(Rectangle())
             }.buttonStyle(.plain)
             Button { store.pin(p) } label: {
@@ -493,7 +498,7 @@ enum RadarSheet: Identifiable {
     }
     @State private var searchRevision = 0
     #if targetEnvironment(simulator)
-    @State private var query = ProcessInfo.processInfo.arguments.contains("-testSearch") ? HFQuery(name: "Qwen", tasks: [.text], scale: .medium) : HFQuery()
+    @State private var query = ProcessInfo.processInfo.arguments.contains("-video") ? HFQuery(tasks: [.video]) : ProcessInfo.processInfo.arguments.contains("-testSearch") ? HFQuery(name: "Qwen", tasks: [.text], scale: .medium) : HFQuery()
     #else
     @State private var query = HFQuery()
     #endif
@@ -520,6 +525,7 @@ enum RadarSheet: Identifiable {
                     Text("Загрузка моделей…").foregroundStyle(.secondary)
                 }
             }
+            }
             Section("Сохранено на HF и в приложении") {
                 Picker("Тип", selection: $hfFilter) {
                     Text("Все").tag("All"); Text("Models").tag("model"); Text("Spaces").tag("space")
@@ -538,7 +544,6 @@ enum RadarSheet: Identifiable {
                 let datasets = store.hfFavorites.filter { $0.type == "dataset" }
                 ForEach(datasets) { hfRow($0) }
                 if datasets.isEmpty { Text("Нет сохранённых датасетов").font(.caption).foregroundStyle(.secondary) }
-            }
             }
         }.listStyle(.plain).scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.immediately)
@@ -658,15 +663,16 @@ struct ProductDetailView: View {
                         }.pickerStyle(.segmented)
                     }
                 }
-                if let rank = ArenaBoard.rank(product) {
+                if product.kind == .model, let result = ArenaBoard.snapshot[product.name] {
                     Section("Agent Arena · 28.12.26") {
-                        LabeledContent("Место", value: String(rank))
+                        LabeledContent("Место", value: String(result.rank) + " из 83")
+                        LabeledContent("Индекс", value: String(result.score))
                         if product.name == "Gemini Helium" { Text("Предварительный результат").font(.caption) }
-                        Link("Источник Eval ↗", destination: Benchmark.models.url)
+                        Link("Источник Eval ↗", destination: URL(string: "https://arena.ai/leaderboard/agent/models/" + result.slug) ?? Benchmark.models.url)
                     }
                 }
                 ForEach(product.evals.filter { product.name != "Muse" || $0.configuration == (store.prefs.wonder ? "Wonder" : "Spark") }) { result in
-                    Section(result.benchmark.rawValue) {
+                    Section(result.benchmark == .models ? "Архив · 23.12.26" : result.benchmark.rawValue) {
                         Text(result.configuration + " · " + result.benchmark.snapshot).font(.caption)
                         ForEach(result.labels, id: \.self) { label in
                             if let i = result.labels.firstIndex(of: label), result.values.indices.contains(i), !(result.benchmark == .coding && i == 2) { LabeledContent(label, value: result.format(i)) }
@@ -832,19 +838,25 @@ private struct HFMatches<Row: View>: View {
     @State private var error: String?
     @State private var busy = true
     @State private var revision = 0
+    @State private var loadedRevision = -1
+    @State private var visibleCount = 10
     var body: some View {
-        Section("Модели") {
-            ForEach(results) { model in row(model) }
+        Section("Hot") {
+            ForEach(results.prefix(visibleCount)) { model in row(model) }
             if busy { ProgressView().frame(maxWidth: .infinity) }
             else if let error {
                 Text(error).font(.caption).foregroundStyle(.secondary)
                 Button("Повторить") { revision += 1 }
             } else if results.isEmpty {
                 Text("Моделей не найдено. Измени название или фильтры.").foregroundStyle(.secondary)
-            } else if !next.isEmpty {
-                Button("Показать ещё") { revision += 1 }
+            } else if results.count > visibleCount || !next.isEmpty {
+                Button("Показать ещё") {
+                    if results.count <= visibleCount { revision += 1 }
+                    visibleCount += 10
+                }
             }
         }.task(id: revision) {
+            guard loadedRevision != revision else { return }
             busy = true
             error = nil
             defer { busy = false }
@@ -861,15 +873,9 @@ private struct HFMatches<Row: View>: View {
                        link != url, link.path == "/api/models", HFClient.allowed(link) { links.append(link) }
                 }
                 try Task.checkCancellation()
-                var seen = Set(results.map(\.id))
-                var batch = [HFTrendingModel]()
-                for i in 0..<(pages.map(\.count).max() ?? 0) {
-                    for page in pages where page.indices.contains(i) {
-                        if seen.insert(page[i].id).inserted { batch.append(page[i]) }
-                    }
-                }
-                results += batch
+                results = HFTrendingModel.mergeHot(results + pages.flatMap { $0 })
                 next = links
+                loadedRevision = revision
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
     }
@@ -955,7 +961,7 @@ private struct HFEditor: View {
                     Text("Применить").font(.headline).frame(maxWidth: .infinity, minHeight: 34)
                 }.buttonStyle(.borderedProminent).tint(.mint).foregroundStyle(.black).padding(.horizontal)
             }
-            .navigationTitle(sizeFirst ? "Размер модели" : "Фильтры моделей").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(sizeFirst ? "Размер" : "Фильтры").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Сбросить") { draft.tasks = []; draft.scale = .any; term = "" } }

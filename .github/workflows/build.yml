@@ -1,4 +1,4 @@
-name: Agent Radar IPA A4.3.5
+name: Agent Radar IPA A4.3.6
 on:
   push:
     branches: [main]
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -17,7 +17,7 @@ jobs:
       - run: bash build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: AgentRadar-A4.3.5
+          name: AgentRadar-A4.3.6
           path: |
             AgentRadar.ipa
             AgentRadar.ipa.sha256
@@ -26,13 +26,13 @@ jobs:
       - name: Live model query
         continue-on-error: true
         run: |
-          curl -fsSL --max-time 15 'https://huggingface.co/api/models?limit=30&search=Qwen&pipeline_tag=text-generation&num_parameters=min:3B,max:8B&expand=pipeline_tag&expand=safetensors&expand=likes' -o /tmp/results.json
+          curl -fsSL --max-time 15 'https://huggingface.co/api/models?limit=30&sort=trendingScore&direction=-1&pipeline_tag=text-to-video&expand=pipeline_tag&expand=safetensors&expand=likes&expand=trendingScore' -o /tmp/results.json
           python3 - <<'PY'
           import json
           r=json.load(open('/tmp/results.json'))
           print("LIVE_HF",len(r),[(x.get("id"),x.get("pipeline_tag"),x.get("safetensors",{}).get("total")) for x in r[:4]])
-          assert r and all("qwen" in x["id"].lower() and x["pipeline_tag"]=="text-generation" for x in r)
-          assert all(3e9<=x["safetensors"]["total"]<=8e9 for x in r if x.get("safetensors",{}).get("total"))
+          assert r and all(x["pipeline_tag"]=="text-to-video" for x in r)
+          scores=[x["trendingScore"] for x in r]; print("Hot video", scores); assert scores == sorted(scores,reverse=True)
           PY
       - name: Simulator visual smoke test
         continue-on-error: true
@@ -52,9 +52,9 @@ jobs:
           xcrun simctl launch --terminate-running-process "$device" com.braintimebox.agentradar -localAI -testSearch
           sleep 7
           xcrun simctl io "$device" screenshot radar-local.png
-          xcrun simctl launch --terminate-running-process "$device" com.braintimebox.agentradar -localAI -testSearch -filters
+          xcrun simctl launch --terminate-running-process "$device" com.braintimebox.agentradar -localAI -video
           sleep 4
-          xcrun simctl io "$device" screenshot radar-filters.png
+          xcrun simctl io "$device" screenshot radar-video.png
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('radar-preview.png') != '' }}
         with:
