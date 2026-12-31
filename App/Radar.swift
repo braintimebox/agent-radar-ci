@@ -139,7 +139,7 @@ enum RadarTab: String, CaseIterable, Identifiable {
     case agents = "Agents", models = "Models", localAI = "LocalAI"
     var id: String { rawValue }
     var icon: String {
-        switch self { case .agents: return "person.2"; case .models: return "cube"; case .localAI: return "cpu.fill" }
+        switch self { case .agents: return "person.2"; case .models: return "cube"; case .localAI: return "cpu" }
     }
 }
 enum RadarSheet: Identifiable {
@@ -179,8 +179,12 @@ enum RadarSheet: Identifiable {
                     .background(Color.black)
                     .toolbar(.hidden, for: .navigationBar)
                 }
-                .tabItem { Label(t.rawValue, systemImage: t.icon) }.tag(t)
+                .toolbar(.hidden, for: .tabBar)
+                .tag(t)
             }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            RadarNavigation(selection: $tab)
         }
         .sheet(item: $sheet) { route in
             NavigationStack {
@@ -827,5 +831,48 @@ private struct HFMatches<Row: View>: View {
                 next = link != url && link?.path == "/api/models" ? link : nil
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
+    }
+}
+
+private struct RadarNavigation: View {
+    @Binding var selection: RadarTab
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var indicator
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(RadarTab.allCases) { item in
+                let selected = item == selection
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { selection = item }
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: item.icon)
+                            .symbolVariant(selected ? .fill : .none)
+                            .font(.system(size: 21, weight: .medium))
+                            .frame(height: 25)
+                        Text(item.rawValue).font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(selected ? Color.mint : Color(white: 0.66))
+                    .frame(maxWidth: .infinity, minHeight: 62)
+                    .background {
+                        if selected {
+                            LinearGradient(colors: [.mint.opacity(0.10), .clear], startPoint: .top, endPoint: .bottom)
+                        }
+                    }
+                    .overlay(alignment: .top) {
+                        if selected {
+                            Capsule().fill(Color.mint).frame(width: 38, height: 2)
+                                .matchedGeometryEffect(id: "selection", in: indicator)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .background(Color(white: 0.055).ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Divider() }
     }
 }
