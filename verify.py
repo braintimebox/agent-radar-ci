@@ -14,7 +14,7 @@ print('Catalog OK', [sum(k==j for k,n in index) for j in range(4)])
 source = pathlib.Path("App/Radar.swift").read_text()
 core = pathlib.Path("App/RadarCore.swift").read_text()
 hf = pathlib.Path("App/HuggingFace.swift").read_text()
-assert 'case agents = "Agents", models = "Models", watchlist = "Watchlist"' in source
+assert 'case agents = "Agents", models = "Models", localAI = "LocalAI"' in source
 assert 'var coding = false' in core and 'var personal = true' in core
 assert 'let key = Product.key(row.name, kind)' in core and 'p.evals.append' in core
 assert 'AddProductView' in source and '.searchable(text: $search' in source
@@ -31,14 +31,14 @@ print("A4.3 source gates OK")
 assert 'Text("Agent Radar")' in source
 rating = source[source.index('private func rating('):source.index('private func row(')]
 assert 'Toggle(' not in rating and 'Menu {' in rating and 'ScrollView {' in rating
-assert 'private var hfLibrary' in source and 'private var watchlist' in source
+assert 'private var hfLibrary' in source and 'private var favorites' in source
 icon=pathlib.Path('App/Assets.xcassets/AppIcon.appiconset')
 for filename in ('Icon120.png','Icon180.png','Icon1024.png'):
     assert (icon/filename).read_bytes()[:8] == b'\x89PNG\r\n\x1a\n'
 print('A4.3.1 visual resource gates OK')
 assert 'BrandMark(name: product.name' in source and 'Text(String(product.name.prefix' not in source
 assert 'Picker("Критерий"' in source and 'Настройки рейтинга' in source
-assert source.index('Section("Hot")') < source.index('Section("Favorites")') < source.index('Section("Datasets")')
+assert source.index('Section("Hot")') < source.index('Section("Сохранено на HF и в приложении")') < source.index('Section("Datasets")')
 assert 'trendingScore' in hf and 'hf-hot.v1.json' in source
 for mark in pathlib.Path('App/Assets.xcassets').glob('brand-*.imageset/mark.png'):
     data=mark.read_bytes()

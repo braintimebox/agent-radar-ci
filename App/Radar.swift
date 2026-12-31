@@ -136,26 +136,30 @@ import Observation
 }
 
 enum RadarTab: String, CaseIterable, Identifiable {
-    case agents = "Agents", models = "Models", watchlist = "Watchlist"
+    case agents = "Agents", models = "Models", localAI = "LocalAI"
     var id: String { rawValue }
     var icon: String {
-        switch self { case .agents: return "person.2"; case .models: return "cpu"; case .watchlist: return "bookmark" }
+        switch self { case .agents: return "person.2"; case .models: return "cube"; case .localAI: return "cpu.fill" }
     }
 }
 enum RadarSheet: Identifiable {
-    case add(ProductKind), detail(String), settings, connect, group, hf(HFEntry), search
+    case add(ProductKind), detail(String), settings, connect, group, hf(HFEntry), search, favorites
     var id: String {
         switch self {
         case .add(let kind): return "add/" + kind.rawValue
         case .detail(let id): return "detail/" + id
         case .hf(let entry): return "detail/" + entry.id
-        case .settings: return "settings"; case .connect: return "connect"; case .group: return "group"; case .search: return "search"
+        case .settings: return "settings"; case .connect: return "connect"; case .group: return "group"; case .search: return "search"; case .favorites: return "favorites"
         }
     }
 }
 @MainActor struct Radar: View {
     @State private var store = RadarStore()
+    #if targetEnvironment(simulator)
+    @State private var tab: RadarTab = ProcessInfo.processInfo.arguments.contains("-localAI") ? .localAI : .agents
+    #else
     @State private var tab = RadarTab.agents
+    #endif
     @State private var sheet: RadarSheet?
     @AppStorage("personalMetric.v1") private var personalMetric = 0
     @State private var hfFilter = "All"
@@ -169,7 +173,7 @@ enum RadarSheet: Identifiable {
                         switch t {
                         case .agents: rating(models: false)
                         case .models: rating(models: true)
-                        case .watchlist: watchlist
+                        case .localAI: hfLibrary
                         }
                     }
                     .background(Color.black)
@@ -187,6 +191,7 @@ enum RadarSheet: Identifiable {
                 case .connect: ConnectView(store: store)
                 case .group: NewGroupView(store: store)
                 case .hf(let entry): HFDetailView(store: store, entry: entry)
+                case .favorites: favorites
                 case .search: AddProductView(store: store, kind: nil)
                 }
             }
@@ -196,11 +201,22 @@ enum RadarSheet: Identifiable {
     }
     private func header(_ t: RadarTab) -> some View {
         HStack {
-            Image(systemName: "scope").foregroundStyle(.mint)
-            Text("Agent Radar").bold()
-            Spacer()
-            Button { sheet = .search } label: { Image(systemName: "magnifyingglass").frame(width: 44, height: 44) }.accessibilityLabel("Поиск")
-            Button { sheet = t == .watchlist ? .group : .add(t == .models ? .model : .agent) } label: { Image(systemName: "plus").frame(width: 44, height: 44) }.accessibilityLabel("Добавить")
+            if t == .localAI {
+                BrandMark(name: "Hugging Face", fallback: "globe", size: 28)
+                Text("Hugging Face").bold()
+                Spacer()
+                NavigationLink { lists } label: { Image(systemName: "folder").frame(width: 44, height: 44) }.accessibilityLabel("Мои списки")
+                Button { sheet = .connect } label: { Image(systemName: "person.crop.circle").frame(width: 44, height: 44) }.accessibilityLabel("Профиль HF")
+            } else {
+                Image(systemName: "scope").foregroundStyle(.mint)
+                Text("Agent Radar").bold().lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                if t == .agents {
+                    Button { sheet = .favorites } label: { Image(systemName: "star").frame(width: 44, height: 44) }.accessibilityLabel("Всё избранное")
+                }
+                Button { sheet = .search } label: { Image(systemName: "magnifyingglass").frame(width: 44, height: 44) }.accessibilityLabel("Поиск")
+                Button { sheet = .add(t == .models ? .model : .agent) } label: { Image(systemName: "plus").frame(width: 44, height: 44) }.accessibilityLabel("Добавить")
+            }
         }.font(.title2).tint(.white).padding(.top, 8).padding(.horizontal, 16)
     }
     private func rating(models: Bool) -> some View {
@@ -295,6 +311,8 @@ enum RadarSheet: Identifiable {
                         Text(product.name).font(.subheadline.bold()).lineLimit(2)
                         if product.name == "Muse" {
                             Text(store.prefs.wonder ? "Meta · Wonder" : "Meta · Spark").font(.caption).foregroundStyle(.secondary)
+                        } else if product.id == "agent/deepseek harness" && benchmark == .personal {
+                            Text("Нет Personal Eval").font(.caption).foregroundStyle(.secondary)
                         } else if product.info != benchmark.rawValue {
                             Text(product.info).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
@@ -311,29 +329,37 @@ enum RadarSheet: Identifiable {
             }.buttonStyle(.borderless).accessibilityLabel("Избранное " + product.name)
         }
     }
-    private var watchlist: some View {
+    private var favorites: some View {
         List {
-            Section("Watchlist") {
-                NavigationLink {
-                    List {
-                        ForEach(store.products.filter { store.prefs.pins.contains($0.id) }) { p in
-                            Button { sheet = .detail(p.id) } label: { ProductLabel(product: p) }
+            ForEach([ProductKind.agent, .model, .memory], id: \.self) { kind in
+                let items = store.products.filter { $0.kind == kind && store.prefs.pins.contains($0.id) }
+                if !items.isEmpty {
+                    Section(kind == .agent ? "Agents" : kind == .model ? "Models" : "Memory") {
+                        ForEach(items) { p in
+                            NavigationLink { ProductDetailView(store: store, id: p.id) } label: { ProductLabel(product: p) }
                         }
-                        ForEach(store.hfFavorites) { entry in hfRow(entry) }
-                    }.buttonStyle(.plain).navigationTitle("Избранное").toolbar(.visible, for: .navigationBar)
-                } label: {
-                    HStack { Label("Избранное", systemImage: "star.fill"); Spacer(); Text(String(store.products.filter { store.prefs.pins.contains($0.id) }.count + store.hfFavorites.count)).foregroundStyle(.secondary) }
-                }
-                NavigationLink { hfLibrary } label: {
-                    HStack {
-                        BrandMark(name: "Hugging Face", fallback: "globe", size: 28)
-                        Text("Hugging Face")
-                        Spacer()
-                        if !store.prefs.hfUsername.isEmpty { Text("@" + store.prefs.hfUsername).font(.caption).foregroundStyle(.secondary) }
                     }
                 }
             }
-            Section("Мои списки") {
+            if !store.hfFavorites.isEmpty {
+                Section("Hugging Face") {
+                    ForEach(store.hfFavorites) { entry in
+                        NavigationLink { HFDetailView(store: store, entry: entry) } label: {
+                            HStack {
+                                BrandMark(name: entry.repo, fallback: entry.type == "dataset" ? "cylinder" : "cpu", size: 32)
+                                Text(entry.repo).font(.subheadline)
+                            }
+                        }
+                    }
+                }
+            }
+            if store.prefs.pins.isEmpty && store.hfFavorites.isEmpty { Text("Отметь звёздочкой агента или модель.") }
+        }.navigationTitle("Избранное").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { sheet = nil } } }
+    }
+    private var lists: some View {
+        List {
+            Section {
                 ForEach(store.prefs.groups) { group in
                     NavigationLink {
                         List {
@@ -346,7 +372,7 @@ enum RadarSheet: Identifiable {
                         HStack { Label(group.name, systemImage: "folder"); Spacer(); Text(String(group.members.count)).foregroundStyle(.secondary) }
                     }
                 }
-                if store.prefs.groups.isEmpty { Button { sheet = .group } label: { Label("Создать список", systemImage: "plus.circle") } }
+                Button { sheet = .group } label: { Label("Создать список", systemImage: "plus.circle") }
                 if let collections = store.snapshot?.collections, !collections.isEmpty {
                     Menu {
                         ForEach(collections) { collection in
@@ -362,7 +388,7 @@ enum RadarSheet: Identifiable {
                     }.navigationTitle("Memory").toolbar(.visible, for: .navigationBar)
                 } label: { Label("Memory", systemImage: "memorychip") }
             }
-        }.listStyle(.insetGrouped).scrollContentBackground(.hidden).refreshable { await store.refresh(force: true) }
+        }.navigationTitle("Мои списки").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
     }
     private var hfLibrary: some View {
         List {
@@ -376,12 +402,14 @@ enum RadarSheet: Identifiable {
                     Text("Загрузка моделей…").foregroundStyle(.secondary)
                 }
             }
-            Section("Favorites") {
+            Section("Сохранено на HF и в приложении") {
                 Picker("Тип", selection: $hfFilter) {
                     Text("Все").tag("All"); Text("Models").tag("model"); Text("Spaces").tag("space")
                 }.pickerStyle(.segmented)
                 if store.prefs.hfUsername.isEmpty {
                     Button("Подключить профиль HF") { sheet = .connect }
+                } else {
+                    Text("@" + store.prefs.hfUsername).font(.caption).foregroundStyle(.secondary)
                 }
                 let entries = store.hfFavorites.filter { ($0.type == "model" || $0.type == "space") && (hfFilter == "All" || $0.type == hfFilter) }
                 ForEach(entries) { hfRow($0) }
@@ -393,16 +421,7 @@ enum RadarSheet: Identifiable {
                 ForEach(datasets) { hfRow($0) }
                 if datasets.isEmpty { Text("Нет сохранённых датасетов").font(.caption).foregroundStyle(.secondary) }
             }
-        }.listStyle(.insetGrouped)
-        .navigationTitle("Hugging Face").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { sheet = .connect } label: { Image(systemName: "person.crop.circle") }.accessibilityLabel("Профиль HF")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { Task { await store.refreshHot(force: true); await store.refresh(force: true) } } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Обновить Hugging Face")
-            }
-        }
+        }.listStyle(.plain).scrollContentBackground(.hidden)
         .task { await store.refreshHot(); await store.refresh() }
         .refreshable { await store.refreshHot(force: true); await store.refresh(force: true) }
     }
@@ -477,8 +496,8 @@ struct AddProductView: View {
                             HStack {
                                 ProductLabel(product: p)
                                 Spacer()
-                                if p.kind == .agent && !Ranking.agents([p], store.prefs).contains(where: { $0.id == p.id }) && !store.prefs.hidden.contains(p.id) {
-                                    Text("Только Watchlist").font(.caption).foregroundStyle(.secondary)
+                                if !p.enabled(in: store.prefs) {
+                                    Text("Только избранное").font(.caption).foregroundStyle(.secondary)
                                 }
                                 Image(systemName: store.prefs.pins.contains(p.id) ? "star.fill" : "plus.circle")
                                     .foregroundStyle(store.prefs.pins.contains(p.id) ? Color.yellow : Color.mint)
@@ -507,7 +526,9 @@ struct ProductDetailView: View {
             if let product = store.products.first(where: { $0.id == id }) {
                 Section {
                     ProductLabel(product: product)
-                    Text(product.info)
+                    if product.id == "agent/deepseek harness" {
+                        Text("Документы, исследования, расписания и код. В снимке есть только оценка Coding.")
+                    } else { Text(product.info) }
                     if product.name == "Muse" {
                         Picker("Конфигурация", selection: Binding(get: { store.prefs.wonder }, set: { store.prefs.wonder = $0; store.save() })) {
                             Text("Spark").tag(false); Text("Wonder").tag(true)

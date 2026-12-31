@@ -16,9 +16,12 @@ check(hermes.result(.personal, wonder: false)?.score == 19.7, "Personal score pr
 check(hermes.result(.coding, wonder: false)?.score == 49.4, "Coding score preserved")
 var prefs = Preferences()
 check(prefs.personal && !prefs.coding, "Coding off by default")
-check(!Ranking.agents(catalog, prefs).contains { $0.name == "DeepSeek Harness" }, "Coding-only agents hidden")
+check(!Ranking.agents(catalog, prefs).contains { $0.name == "Codex" }, "Coding-only agents hidden")
+let dsh = Ranking.agents(catalog, prefs).first { $0.name == "DeepSeek Harness" }
+check(dsh != nil && dsh?.result(.personal, wonder: false) == nil, "DeepSeek is general purpose without an invented personal score")
+check(dsh?.result(.coding, wonder: false)?.score == 51.6, "DeepSeek coding score remains separate")
 prefs.coding = true
-check(Ranking.agents(catalog, prefs).contains { $0.name == "DeepSeek Harness" }, "Coding can be enabled")
+check(Ranking.agents(catalog, prefs).contains { $0.name == "Codex" }, "Coding can be enabled")
 prefs.personal = false; prefs.normalizeBenchmark()
 check(prefs.benchmark == .coding, "Benchmark follows enabled filters")
 check(!Ranking.agents(catalog, prefs).contains { $0.name == "Dots" }, "Personal filter works")

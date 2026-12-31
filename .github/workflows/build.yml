@@ -38,6 +38,9 @@ jobs:
           xcrun simctl launch --terminate-running-process "$device" com.braintimebox.agentradar -checkMarks
           sleep 3
           xcrun simctl io "$device" screenshot radar-marks.png
+          xcrun simctl launch --terminate-running-process "$device" com.braintimebox.agentradar -localAI
+          sleep 7
+          xcrun simctl io "$device" screenshot radar-local.png
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('radar-preview.png') != '' }}
         with:

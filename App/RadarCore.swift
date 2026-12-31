@@ -54,6 +54,13 @@ struct Product: Codable, Identifiable {
     func result(_ benchmark: Benchmark, wonder: Bool) -> EvalResult? {
         evals.first { $0.benchmark == benchmark && (name != "Muse" || $0.configuration == (wonder ? "Wonder" : "Spark")) }
     }
+    var supportsPersonal: Bool {
+        kind == .agent && (id == "agent/deepseek harness" || evals.isEmpty || evals.contains { $0.benchmark == .personal })
+    }
+    var supportsCoding: Bool { evals.contains { $0.benchmark == .coding } }
+    func enabled(in prefs: Preferences) -> Bool {
+        kind != .agent || (prefs.personal && supportsPersonal) || (prefs.coding && supportsCoding)
+    }
     var searchText: String {
         name + " " + info + (name == "Muse" ? " Meta Muse Spark Wonder" : "") + (name == "Hermes" ? " Nous Hermes Agent" : "")
     }
@@ -139,9 +146,7 @@ enum Ranking {
     static func agents(_ products: [Product], _ prefs: Preferences, metric: Int = 0) -> [Product] {
         let visible = products.filter { p in
             guard p.kind == .agent, !prefs.hidden.contains(p.id) else { return false }
-            let personal = p.evals.contains { $0.benchmark == .personal }
-            let coding = p.evals.contains { $0.benchmark == .coding }
-            return (prefs.personal && (personal || !coding)) || (prefs.coding && coding)
+            return p.enabled(in: prefs)
         }
         return sorted(visible, prefs, prefs.benchmark, metric: metric)
     }
