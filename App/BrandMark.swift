@@ -54,6 +54,9 @@ struct BrandMark: View {
     private var asset: String? {
         let n = name.lowercased()
         if let match = Self.assets[n] { return match }
+        if n.hasPrefix("gemini ") { return "gemini-color" }
+        if n.hasPrefix("claude ") { return "claude-color" }
+        if n.hasPrefix("gpt-") { return "openai" }
         guard n.contains("/") else { return nil }
         let owners = ["openai":"openai", "meta-llama":"metaai-color", "deepseek-ai":"deepseek-color", "qwen":"qwen-color", "moonshotai":"kimi-color"]
         return owners[String(n.prefix { $0 != "/" })]

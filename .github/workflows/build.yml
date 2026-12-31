@@ -46,9 +46,9 @@ jobs:
           xcrun simctl launch "$device" com.braintimebox.agentradar
           sleep 3
           xcrun simctl io "$device" screenshot radar-preview.png
-          xcrun simctl launch --terminate-running-process "$device" com.braintimebox.agentradar -checkMarks
+          xcrun simctl launch --terminate-running-process "$device" com.braintimebox.agentradar -models
           sleep 3
-          xcrun simctl io "$device" screenshot radar-marks.png
+          xcrun simctl io "$device" screenshot radar-models.png
           xcrun simctl launch --terminate-running-process "$device" com.braintimebox.agentradar -localAI -testSearch
           sleep 7
           xcrun simctl io "$device" screenshot radar-local.png

@@ -178,3 +178,30 @@ enum DiskStore {
         try JSONEncoder().encode(value).write(to: file(name), options: .atomic)
     }
 }
+
+enum ArenaBoard {
+    // Overall Agent Arena Index, 28 December 2026. Preserve separate inference settings.
+    static let order: [(String,String)] = [
+        ("Claude Fable 5.2", "Max"), ("GPT-6.3 Astra · Max", "Max"),
+        ("Claude Opus 5.5", "Max"), ("Claude Opus 5.6", "High"),
+        ("Claude Sonnet 5.6", "Max"), ("Gemini 4 Neon", "xHigh"),
+        ("Gemini 4 Carbon", "High"), ("GPT-6.3 Astra", "Medium"),
+        ("Claude Sonnet 5.5", "Max"), ("Gemini Helium", "xHigh")
+    ]
+    static func rank(_ p: Product) -> Int? {
+        guard p.kind == .model, let i = order.firstIndex(where: { Product.key($0.0, .model) == p.id }) else { return nil }
+        return i + 1
+    }
+    static func complete(_ products: [Product]) -> [Product] {
+        let ids = Set(products.map(\.id))
+        return products + order.compactMap { name, mode in
+            let id = Product.key(name, .model)
+            return ids.contains(id) ? nil : Product(id: id, name: name, kind: .model, info: mode, evals: [])
+        }
+    }
+    static func leaders(_ products: [Product], hidden: Set<String>) -> [Product] {
+        order.compactMap { pair in
+            products.first { $0.id == Product.key(pair.0, .model) && !hidden.contains($0.id) }
+        }
+    }
+}

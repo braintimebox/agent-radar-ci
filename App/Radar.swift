@@ -35,7 +35,7 @@ import Observation
         let data = Bundle.main.url(forResource: "catalog", withExtension: "json").flatMap { try? Data(contentsOf: $0) }
         let rows = data.flatMap { try? JSONDecoder().decode([LegacyItem].self, from: $0) }
         catalogLoaded = rows != nil
-        base = Product.catalog(rows ?? [])
+        base = ArenaBoard.complete(Product.catalog(rows ?? []))
         prefs = DiskStore.load(Preferences.self, Self.prefsKey) ?? Preferences.migrate(UserDefaults.standard.data(forKey: "preferences.v1"))
         prefs.normalizeBenchmark()
         let cached = DiskStore.load(HFSnapshot.self, Self.cacheKey)
@@ -156,7 +156,7 @@ enum RadarSheet: Identifiable {
 @MainActor struct Radar: View {
     @State private var store = RadarStore()
     #if targetEnvironment(simulator)
-    @State private var tab: RadarTab = ProcessInfo.processInfo.arguments.contains("-localAI") ? .localAI : .agents
+    @State private var tab: RadarTab = ProcessInfo.processInfo.arguments.contains("-localAI") ? .localAI : (ProcessInfo.processInfo.arguments.contains("-models") ? .models : .agents)
     #else
     @State private var tab = RadarTab.agents
     #endif
@@ -172,7 +172,7 @@ enum RadarSheet: Identifiable {
                         header(t)
                         switch t {
                         case .agents: rating(models: false)
-                        case .models: rating(models: true)
+                        case .models: modelBoard
                         case .localAI: hfLibrary
                         }
                     }
@@ -218,6 +218,74 @@ enum RadarSheet: Identifiable {
                 Button { sheet = .add(t == .models ? .model : .agent) } label: { Image(systemName: "plus").frame(width: 44, height: 44) }.accessibilityLabel("Добавить")
             }
         }.font(.title2).tint(.white).padding(.top, 8).padding(.horizontal, 16)
+    }
+    @State private var allModels = false
+    private var modelBoard: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Menu {
+                    Button("Топ-10") { allModels = false }
+                    Button("Все модели") { allModels = true }
+                    Button("Настройки") { sheet = .settings }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(allModels ? "Все модели" : "Топ-10").font(.title3.bold()).foregroundStyle(.white)
+                        Image(systemName: "chevron.down").font(.caption.bold())
+                    }
+                }
+                Spacer()
+                Link("Eval ↗", destination: Benchmark.models.url).font(.subheadline.weight(.semibold))
+            }
+            HStack {
+                Text(allModels ? "Каталог моделей" : "Agent Arena · 28.12.26")
+                Spacer()
+                Button { sheet = .favorites } label: { Label("Избранное", systemImage: "star") }
+            }.font(.caption).foregroundStyle(.secondary)
+            if allModels {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(store.models) { p in
+                            modelLine(p, rank: ArenaBoard.rank(p)).padding(.vertical, 4)
+                            Divider()
+                        }
+                    }
+                }
+            } else {
+                let top = ArenaBoard.leaders(store.products, hidden: store.prefs.hidden)
+                if top.isEmpty {
+                    ContentUnavailableView("Все модели скрыты", systemImage: "eye.slash", description: Text("Вернуть модели можно в настройках."))
+                } else {
+                    GeometryReader { geo in
+                        VStack(spacing: 0) {
+                            ForEach(top) { p in
+                                modelLine(p, rank: ArenaBoard.rank(p))
+                                    .frame(height: min(64, max(1, (geo.size.height - 2) / 10)))
+                                    .overlay(alignment: .bottom) { Divider() }
+                            }
+                        }
+                    }
+                    if top.contains(where: { $0.name == "Gemini Helium" }) { Text("¹ Предварительный результат").font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+                }
+            }
+        }.padding(.horizontal, 16)
+    }
+    private func modelLine(_ p: Product, rank: Int?) -> some View {
+        HStack(spacing: 0) {
+            Button { sheet = .detail(p.id) } label: {
+                HStack(spacing: 8) {
+                    Text(rank.map { String($0) } ?? "–").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).frame(width: 21)
+                    BrandMark(name: p.name, fallback: "cpu", size: 31)
+                    Text(p.name.replacingOccurrences(of: " · Max", with: "")).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.74)
+                    Spacer(minLength: 1)
+                    Text(p.info + (p.name == "Gemini Helium" ? "¹" : "")).font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                }.frame(maxHeight: .infinity).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Button { store.pin(p) } label: {
+                Image(systemName: store.prefs.pins.contains(p.id) ? "star.fill" : "star")
+                    .foregroundStyle(store.prefs.pins.contains(p.id) ? Color.yellow : Color.gray)
+                    .frame(width: 44, height: 44)
+            }.buttonStyle(.plain).accessibilityLabel("Избранное " + p.name)
+        }
     }
     private func rating(models: Bool) -> some View {
         let benchmark = models ? Benchmark.models : store.prefs.benchmark
@@ -557,6 +625,13 @@ struct ProductDetailView: View {
                         }.pickerStyle(.segmented)
                     }
                 }
+                if let rank = ArenaBoard.rank(product) {
+                    Section("Agent Arena · 28.12.26") {
+                        LabeledContent("Место", value: String(rank))
+                        if product.name == "Gemini Helium" { Text("Предварительный результат").font(.caption) }
+                        Link("Источник Eval ↗", destination: Benchmark.models.url)
+                    }
+                }
                 ForEach(product.evals.filter { product.name != "Muse" || $0.configuration == (store.prefs.wonder ? "Wonder" : "Spark") }) { result in
                     Section(result.benchmark.rawValue) {
                         Text(result.configuration + " · " + result.benchmark.snapshot).font(.caption)
@@ -566,7 +641,7 @@ struct ProductDetailView: View {
                         Link("Источник Eval ↗", destination: result.benchmark.url)
                     }
                 }
-                if product.evals.isEmpty { Text("Нет подтверждённой оценки").foregroundStyle(.secondary) }
+                if product.evals.isEmpty && ArenaBoard.rank(product) == nil { Text("Нет подтверждённой оценки").foregroundStyle(.secondary) }
                 Section {
                     Button(store.prefs.pins.contains(id) ? "Убрать из избранного" : "В избранное") { store.pin(product) }
                     ForEach(store.prefs.groups) { group in
