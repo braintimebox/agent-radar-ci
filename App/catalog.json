@@ -1,0 +1,427 @@
+[
+ {
+  "name": "Instinct",
+  "kind": 0,
+  "v": [
+   60.5,
+   62.4,
+   55.8
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Claude Duet",
+  "kind": 0,
+  "v": [
+   55.9,
+   57.8,
+   51.2
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Dots",
+  "kind": 0,
+  "v": [
+   55.9,
+   57.8,
+   51.2
+  ],
+  "info": "OpenAI"
+ },
+ {
+  "name": "Town",
+  "kind": 0,
+  "v": [
+   54.6,
+   54.1,
+   55.8
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Grok Bot",
+  "kind": 0,
+  "v": [
+   50,
+   48.6,
+   53.5
+  ],
+  "info": "xAI · AI Team"
+ },
+ {
+  "name": "Fo",
+  "kind": 0,
+  "v": [
+   45.4,
+   44,
+   48.8
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Hark Pro",
+  "kind": 0,
+  "v": [
+   44.1,
+   46.8,
+   37.2
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Kimi AI Agent",
+  "kind": 0,
+  "v": [
+   39.5,
+   38.5,
+   41.9
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Gemini Spark",
+  "kind": 0,
+  "v": [
+   34.2,
+   36.7,
+   27.9
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Poke",
+  "kind": 0,
+  "v": [
+   33.3,
+   35.5,
+   27.9
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Hey Momo",
+  "kind": 0,
+  "v": [
+   32.2,
+   35.8,
+   23.3
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Muse",
+  "kind": 0,
+  "v": [
+   28.9,
+   26.6,
+   34.9
+  ],
+  "info": "Meta"
+ },
+ {
+  "name": "Tomo",
+  "kind": 0,
+  "v": [
+   28.4,
+   27.6,
+   30.2
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "OpenDuet",
+  "kind": 0,
+  "v": [
+   27,
+   28.4,
+   23.3
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "NanoClaw",
+  "kind": 0,
+  "v": [
+   25.7,
+   23.9,
+   30.2
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Pally",
+  "kind": 0,
+  "v": [
+   25.3,
+   29.9,
+   14
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Mem0",
+  "kind": 3,
+  "v": [
+   24.3,
+   25.7,
+   20.9
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "nanobot",
+  "kind": 0,
+  "v": [
+   20.4,
+   18.3,
+   25.6
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "MIRIX",
+  "kind": 3,
+  "v": [
+   19.7,
+   21.1,
+   16.3
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Hermes",
+  "kind": 0,
+  "v": [
+   19.7,
+   18.3,
+   23.3
+  ],
+  "info": "Nous Research · Self-hosted"
+ },
+ {
+  "name": "Today",
+  "kind": 0,
+  "v": [
+   19.2,
+   19.4,
+   18.6
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Manus Cue",
+  "kind": 0,
+  "v": [
+   19.1,
+   20.2,
+   16.3
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Supermemory",
+  "kind": 3,
+  "v": [
+   17.1,
+   17.4,
+   16.3
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Leon",
+  "kind": 0,
+  "v": [
+   17.1,
+   19.3,
+   11.6
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Open Instinct",
+  "kind": 0,
+  "v": [
+   16.4,
+   18.3,
+   11.6
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "OpenClaw",
+  "kind": 0,
+  "v": [
+   15.8,
+   16.5,
+   14
+  ],
+  "info": "Self-hosted"
+ },
+ {
+  "name": "OpenJarvis",
+  "kind": 0,
+  "v": [
+   15.8,
+   15.6,
+   16.3
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "OpenPoke",
+  "kind": 0,
+  "v": [
+   15.8,
+   17.4,
+   11.6
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "ZeroClaw",
+  "kind": 0,
+  "v": [
+   15.1,
+   16.5,
+   11.6
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "OpenManus",
+  "kind": 0,
+  "v": [
+   13.8,
+   13.8,
+   14
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "Qwen Go",
+  "kind": 0,
+  "v": [
+   9.2,
+   7.3,
+   14
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "SoduWork",
+  "kind": 0,
+  "v": [
+   8.6,
+   7.3,
+   11.6
+  ],
+  "info": "PersonalAgentEval"
+ },
+ {
+  "name": "OpenCode",
+  "v": [
+   52.5,
+   0.106,
+   35.8,
+   59.9,
+   45.2
+  ],
+  "kind": 1,
+  "info": "Harness Leaderboard"
+ },
+ {
+  "name": "DeepSeek Harness",
+  "v": [
+   51.6,
+   0.124,
+   34.5,
+   55.3,
+   47.9
+  ],
+  "kind": 1,
+  "info": "Harness Leaderboard"
+ },
+ {
+  "name": "Hermes",
+  "v": [
+   49.4,
+   0.118,
+   30.4,
+   56.3,
+   42.5
+  ],
+  "kind": 1,
+  "info": "Harness Leaderboard"
+ },
+ {
+  "name": "Codex",
+  "v": [
+   48.6,
+   0.114,
+   30.2,
+   61.5,
+   35.7
+  ],
+  "kind": 1,
+  "info": "Harness Leaderboard"
+ },
+ {
+  "name": "OpenClaw",
+  "v": [
+   48.5,
+   0.0967,
+   31.2,
+   54,
+   43
+  ],
+  "kind": 1,
+  "info": "Harness Leaderboard"
+ },
+ {
+  "name": "GPT-6.3 Astra",
+  "info": "Medium",
+  "v": [
+   1312,
+   0.79
+  ],
+  "kind": 2
+ },
+ {
+  "name": "GPT-6.1 Terra",
+  "info": "Medium",
+  "v": [
+   1166,
+   0.18
+  ],
+  "kind": 2
+ },
+ {
+  "name": "DeepSeek V4.1 Flash",
+  "info": "Max",
+  "v": [
+   1154,
+   0.16
+  ],
+  "kind": 2
+ },
+ {
+  "name": "Claude Haiku 5.5",
+  "info": "High",
+  "v": [
+   1111,
+   0.11
+  ],
+  "kind": 2
+ },
+ {
+  "name": "GPT-6 Luna",
+  "info": "Low",
+  "v": [
+   1013,
+   0.01
+  ],
+  "kind": 2
+ }
+]

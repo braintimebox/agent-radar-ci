@@ -1,0 +1,25 @@
+name: Agent Radar IPA A4.3
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          xcodebuild -version
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - run: bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AgentRadar-A4.3
+          path: |
+            AgentRadar.ipa
+            AgentRadar.ipa.sha256
+          retention-days: 1
+          if-no-files-found: error

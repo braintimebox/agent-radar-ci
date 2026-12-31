@@ -1,0 +1,484 @@
+import SwiftUI
+import Observation
+
+@main struct RadarApp: App {
+    var body: some Scene {
+        WindowGroup { Radar().preferredColorScheme(.dark).tint(.mint) }
+    }
+}
+
+@MainActor @Observable final class RadarStore {
+    private static let prefsKey = "preferences.v2.json"
+    private static let cacheKey = "huggingface.v1.json"
+    let base: [Product]
+    let catalogLoaded: Bool
+    var prefs: Preferences
+    var snapshot: HFSnapshot?
+    var syncing = false
+    var message: String?
+    var retryAfter: Date?
+    init() {
+        let data = Bundle.main.url(forResource: "catalog", withExtension: "json").flatMap { try? Data(contentsOf: $0) }
+        let rows = data.flatMap { try? JSONDecoder().decode([LegacyItem].self, from: $0) }
+        catalogLoaded = rows != nil
+        base = Product.catalog(rows ?? [])
+        prefs = DiskStore.load(Preferences.self, Self.prefsKey) ?? Preferences.migrate(UserDefaults.standard.data(forKey: "preferences.v1"))
+        prefs.normalizeBenchmark()
+        let cached = DiskStore.load(HFSnapshot.self, Self.cacheKey)
+        snapshot = cached?.username == prefs.hfUsername ? cached : nil
+    }
+    var products: [Product] {
+        let ids = Set(base.map(\.id))
+        return base + prefs.custom.filter { !ids.contains($0.id) }
+    }
+    var agents: [Product] { Ranking.agents(products, prefs) }
+    var models: [Product] { Ranking.sorted(products.filter { $0.kind == .model && !prefs.hidden.contains($0.id) }, prefs, .models) }
+    func save() {
+        do { try DiskStore.save(prefs, Self.prefsKey) }
+        catch { message = "Не удалось сохранить настройки: " + error.localizedDescription }
+    }
+    func updateFilters(personal: Bool? = nil, coding: Bool? = nil) {
+        if let personal { prefs.personal = personal }
+        if let coding { prefs.coding = coding }
+        prefs.normalizeBenchmark(); save()
+    }
+    func pin(_ product: Product) {
+        if prefs.pins.contains(product.id) { prefs.pins.remove(product.id) }
+        else { prefs.pins.insert(product.id); prefs.hidden.remove(product.id) }
+        save()
+    }
+    func add(_ product: Product) {
+        prefs.pins.insert(product.id); prefs.hidden.remove(product.id); save()
+    }
+    func addCustom(_ name: String, kind: ProductKind) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let id = Product.key(name, kind)
+        if let match = products.first(where: { $0.id == id }) { add(match); return }
+        let product = Product(id: id, name: name, kind: kind, info: "Ожидает Eval", evals: [])
+        prefs.custom.append(product); add(product)
+    }
+    func toggleGroup(_ id: String, group: UUID) {
+        guard let i = prefs.groups.firstIndex(where: { $0.id == group }) else { return }
+        if prefs.groups[i].members.contains(id) { prefs.groups[i].members.remove(id) }
+        else { prefs.groups[i].members.insert(id) }
+        save()
+    }
+    func bookmark(_ entry: HFEntry) {
+        if prefs.hfBookmarks[entry.id] != nil { prefs.hfBookmarks.removeValue(forKey: entry.id) }
+        else { prefs.hfBookmarks[entry.id] = entry }
+        save()
+    }
+    func connect(_ raw: String) async {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard HFClient.validUsername(name) else { message = HFError.invalidUsername.localizedDescription; return }
+        guard !syncing else { return }
+        await sync(username: name, force: true)
+    }
+    func refresh(force: Bool = false) async {
+        guard !prefs.hfUsername.isEmpty else { return }
+        await sync(username: prefs.hfUsername, force: force)
+    }
+    private func sync(username: String, force: Bool) async {
+        guard !syncing else { return }
+        if !force, let snapshot, snapshot.username == username, Date().timeIntervalSince(snapshot.fetchedAt) < 6 * 3600 { return }
+        if let retryAfter, retryAfter > Date() { message = "Лимит HF: попробуй позже."; return }
+        syncing = true; message = nil
+        defer { syncing = false }
+        do {
+            let result = try await HFClient().sync(username: username)
+            try DiskStore.save(result, Self.cacheKey)
+            prefs.hfUsername = username
+            snapshot = result; save()
+        } catch {
+            if let hf = error as? HFError, case .rateLimit(let seconds) = hf { retryAfter = Date().addingTimeInterval(Double(seconds ?? 300)) }
+            if !(error is CancellationError) { message = error.localizedDescription }
+        }
+    }
+}
+
+enum RadarTab: String, CaseIterable, Identifiable {
+    case agents = "Agents", models = "Models", watchlist = "Watchlist"
+    var id: String { rawValue }
+    var icon: String {
+        switch self { case .agents: return "person.2"; case .models: return "cpu"; case .watchlist: return "bookmark" }
+    }
+}
+enum RadarSheet: Identifiable {
+    case add(ProductKind), detail(String), settings, connect, group, hf(HFEntry), search
+    var id: String {
+        switch self {
+        case .add(let kind): return "add/" + kind.rawValue
+        case .detail(let id): return "detail/" + id
+        case .hf(let entry): return "detail/" + entry.id
+        case .settings: return "settings"; case .connect: return "connect"; case .group: return "group"; case .search: return "search"
+        }
+    }
+}
+@MainActor struct Radar: View {
+    @State private var store = RadarStore()
+    @State private var tab = RadarTab.agents
+    @State private var sheet: RadarSheet?
+    @Environment(\.scenePhase) private var scenePhase
+    var body: some View {
+        TabView(selection: $tab) {
+            ForEach(RadarTab.allCases) { t in
+                NavigationStack {
+                    Group {
+                        switch t {
+                        case .agents: rating(models: false)
+                        case .models: rating(models: true)
+                        case .watchlist: watchlist
+                        }
+                    }
+                    .navigationTitle(t.rawValue)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { sheet = .settings } label: { Image(systemName: "gearshape") }.accessibilityLabel("Настройки")
+                        }
+                        ToolbarItemGroup(placement: .topBarTrailing) {
+                            Button { sheet = .search } label: { Image(systemName: "magnifyingglass") }.accessibilityLabel("Поиск")
+                            Button { sheet = t == .watchlist ? .group : .add(t == .models ? .model : .agent) } label: { Image(systemName: "plus") }.accessibilityLabel("Добавить")
+                        }
+                    }
+                }
+                .tabItem { Label(t.rawValue, systemImage: t.icon) }.tag(t)
+            }
+        }
+        .sheet(item: $sheet) { route in
+            NavigationStack {
+                switch route {
+                case .add(let kind): AddProductView(store: store, kind: kind)
+                case .detail(let id): ProductDetailView(store: store, id: id)
+                case .settings: settings
+                case .connect: ConnectView(store: store)
+                case .group: NewGroupView(store: store)
+                case .hf(let entry): HFDetailView(store: store, entry: entry)
+                case .search: AddProductView(store: store, kind: nil)
+                }
+            }
+        }
+        .task { await store.refresh() }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await store.refresh() } } }
+    }
+    private func rating(models: Bool) -> some View {
+        let benchmark = models ? Benchmark.models : store.prefs.benchmark
+        let rows = models ? store.models : store.agents
+        return VStack(spacing: 0) {
+            if !models {
+                HStack {
+                    Toggle("Personal", isOn: Binding(get: { store.prefs.personal }, set: { store.updateFilters(personal: $0) }))
+                    Spacer(minLength: 18)
+                    Toggle("Coding", isOn: Binding(get: { store.prefs.coding }, set: { store.updateFilters(coding: $0) }))
+                }.font(.subheadline).padding(.horizontal).padding(.vertical, 8)
+            }
+            HStack {
+                if models { Text(benchmark.rawValue).font(.subheadline.bold()) }
+                else {
+                    Menu {
+                        if store.prefs.personal { Button(Benchmark.personal.rawValue) { store.prefs.benchmark = .personal; store.save() } }
+                        if store.prefs.coding { Button(Benchmark.coding.rawValue) { store.prefs.benchmark = .coding; store.save() } }
+                    } label: { Label(benchmark.rawValue, systemImage: "chevron.down").font(.subheadline.bold()) }
+                    .disabled(!store.prefs.personal && !store.prefs.coding)
+                }
+                Spacer()
+                Link("Eval ↗", destination: benchmark.url).font(.subheadline)
+            }.padding(.horizontal).padding(.vertical, 8)
+            HStack {
+                Text("Снимок · " + benchmark.snapshot)
+                Spacer()
+                if !store.catalogLoaded { Text("Нет каталога").foregroundStyle(.orange) }
+            }.font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+            if rows.isEmpty {
+                ContentUnavailableView("Нет результатов", systemImage: "line.3.horizontal.decrease.circle", description: Text("Включи нужную категорию или верни скрытые объекты."))
+            } else {
+                List {
+                    ForEach([true, false], id: \.self) { pinned in
+                        let sectionRows = rows.filter { store.prefs.pins.contains($0.id) == pinned }
+                        if !sectionRows.isEmpty {
+                            Section(pinned ? "Избранное" : "Остальные") {
+                                ForEach(sectionRows) { product in row(product, benchmark: benchmark) }
+                            }
+                        }
+                    }
+                }.listStyle(.plain)
+            }
+        }
+    }
+    private func row(_ product: Product, benchmark: Benchmark) -> some View {
+        HStack(spacing: 8) {
+            Button { sheet = .detail(product.id) } label: {
+                HStack {
+                    Text(String(product.name.prefix(1))).font(.headline).frame(width: 38, height: 38)
+                        .background(.mint.opacity(0.13), in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(.mint)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(product.name).font(.subheadline.bold()).lineLimit(2)
+                        Text(product.name == "Muse" ? "Meta · " + (store.prefs.wonder ? "Wonder" : "Spark") : product.info)
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    Spacer()
+                    Text(product.result(benchmark, wonder: store.prefs.wonder)?.format(0) ?? "—")
+                        .font(.title3.weight(.semibold)).monospacedDigit()
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Button { store.pin(product) } label: {
+                Image(systemName: store.prefs.pins.contains(product.id) ? "star.fill" : "star")
+                    .foregroundStyle(store.prefs.pins.contains(product.id) ? Color.yellow : Color.secondary)
+                    .frame(width: 44, height: 44)
+            }.buttonStyle(.borderless).accessibilityLabel("Избранное " + product.name)
+        }
+    }
+    private var watchlist: some View {
+        List {
+            Section("Избранное") {
+                ForEach(store.products.filter { store.prefs.pins.contains($0.id) }) { p in
+                    Button { sheet = .detail(p.id) } label: { Label(p.name, systemImage: p.kind == .model ? "cpu" : "star") }
+                }
+                ForEach(store.prefs.hfBookmarks.values.sorted { $0.repo < $1.repo }) { entry in hfRow(entry) }
+            }
+            Section("Hugging Face") {
+                HStack {
+                    if store.syncing { ProgressView() }
+                    Text(store.prefs.hfUsername.isEmpty ? "Подключить профиль" : "@" + store.prefs.hfUsername)
+                    Spacer()
+                    Button("Профиль") { sheet = .connect }.buttonStyle(.borderless)
+                    Button { Task { await store.refresh(force: true) } } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.borderless).disabled(store.syncing || store.prefs.hfUsername.isEmpty).accessibilityLabel("Обновить Hugging Face")
+                }
+                if let message = store.message { Text(message).font(.caption).foregroundStyle(.orange) }
+                if let snapshot = store.snapshot {
+                    Text("Обновлено: " + snapshot.fetchedAt.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                    ForEach(["model", "space", "dataset"], id: \.self) { type in
+                        let entries = snapshot.likes.filter { $0.type == type }
+                        NavigationLink { List(entries) { hfRow($0) }.navigationTitle(type.capitalized + "s") } label: {
+                            HStack { Text(type == "model" ? "Models" : type == "space" ? "Spaces" : "Datasets"); Spacer(); Text(String(entries.count)).foregroundStyle(.secondary) }
+                        }
+                    }
+                    NavigationLink {
+                        List(snapshot.collections) { collection in
+                            NavigationLink {
+                                List {
+                                    if let url = HFEntry(type: "collection", repo: collection.slug).url { Link("Открыть на HF", destination: url) }
+                                    ForEach(collection.uniqueEntries) { hfRow($0) }
+                                }.navigationTitle(collection.title)
+                            } label: { Text(collection.title) }
+                        }.navigationTitle("Collections")
+                    } label: { HStack { Text("Collections"); Spacer(); Text(String(snapshot.collections.count)).foregroundStyle(.secondary) } }
+                }
+            }
+            Section("Мои списки") {
+                ForEach(store.prefs.groups) { group in
+                    NavigationLink {
+                        List {
+                            ForEach(store.products.filter { group.members.contains($0.id) }) { p in
+                                Button(p.name) { sheet = .detail(p.id) }
+                            }
+                            ForEach(groupHF(group)) { entry in hfRow(entry) }
+                        }.navigationTitle(group.name)
+                    } label: { Label(group.name, systemImage: "folder") }
+                }
+                Button { sheet = .group } label: { Label("Создать список", systemImage: "folder.badge.plus") }
+            }
+            Section("Memory") {
+                ForEach(store.products.filter { $0.kind == .memory && !store.prefs.hidden.contains($0.id) }) { p in
+                    Button(p.name) { sheet = .detail(p.id) }
+                }
+            }
+        }.refreshable { await store.refresh(force: true) }
+    }
+    private func groupHF(_ group: WatchGroup) -> [HFEntry] {
+        var index = store.prefs.hfGroupEntries
+        for (id, entry) in store.prefs.hfBookmarks { index[id] = entry }
+        for e in store.snapshot?.entries ?? [] { index[e.id] = e }
+        return group.members.compactMap { index[$0] }.sorted { $0.repo < $1.repo }
+    }
+    private func hfRow(_ entry: HFEntry) -> some View {
+        Button { sheet = .hf(entry) } label: {
+            HStack {
+                VStack(alignment: .leading) { Text(entry.repo).font(.subheadline); Text(entry.type.capitalized).font(.caption).foregroundStyle(.secondary) }
+                Spacer()
+                if store.prefs.hfBookmarks[entry.id] != nil { Image(systemName: "star.fill").foregroundStyle(.yellow) }
+            }
+        }.buttonStyle(.plain)
+    }
+    private var settings: some View {
+        List {
+            Section("Рейтинг") {
+                Toggle("Personal", isOn: Binding(get: { store.prefs.personal }, set: { store.updateFilters(personal: $0) }))
+                Toggle("Coding", isOn: Binding(get: { store.prefs.coding }, set: { store.updateFilters(coding: $0) }))
+                Toggle("Muse Wonder", isOn: Binding(get: { store.prefs.wonder }, set: { store.prefs.wonder = $0; store.save() }))
+                Text("Оценки разных Eval не объединяются. Wonder сохраняла память между заданиями.").font(.caption)
+            }
+            Section("Возврат скрытых") {
+                ForEach(store.products.filter { store.prefs.hidden.contains($0.id) }) { p in
+                    Button(p.name) { store.prefs.hidden.remove(p.id); store.save() }
+                }
+            }
+            Section("Данные") {
+                Text("Оценки: локальный снимок декабря 2026. Hugging Face: публичный API, без токена и загрузки моделей.")
+                    .font(.footnote)
+            }
+        }.navigationTitle("Настройки").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { sheet = nil } } }
+    }
+}
+
+struct AddProductView: View {
+    let store: RadarStore
+    let kind: ProductKind?
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var name = ""
+    var body: some View {
+        List {
+            Section("Доступные") {
+                ForEach(store.products.filter { (kind == nil || $0.kind == kind) && (search.isEmpty || $0.searchText.localizedCaseInsensitiveContains(search)) }) { p in
+                    if kind == nil {
+                        NavigationLink(p.name) { ProductDetailView(store: store, id: p.id) }
+                    } else {
+                        Button {
+                            store.add(p)
+                            dismiss()
+                        } label: {
+                            HStack { Text(p.name); Spacer(); Image(systemName: store.prefs.pins.contains(p.id) ? "checkmark" : "plus.circle") }
+                        }
+                    }
+                }
+            }
+            if let kind {
+                Section("Нет в каталоге?") {
+                    TextField("Название", text: $name)
+                    Button("Добавить вручную") { store.addCustom(name, kind: kind); dismiss() }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }.searchable(text: $search, prompt: "Название агента или модели")
+        .navigationTitle("Выбрать").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
+    }
+}
+
+struct ProductDetailView: View {
+    let store: RadarStore
+    let id: String
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        List {
+            if let product = store.products.first(where: { $0.id == id }) {
+                Section {
+                    Text(product.info)
+                    if product.name == "Muse" {
+                        Picker("Конфигурация", selection: Binding(get: { store.prefs.wonder }, set: { store.prefs.wonder = $0; store.save() })) {
+                            Text("Spark").tag(false); Text("Wonder").tag(true)
+                        }.pickerStyle(.segmented)
+                    }
+                }
+                ForEach(product.evals.filter { product.name != "Muse" || $0.configuration == (store.prefs.wonder ? "Wonder" : "Spark") }) { result in
+                    Section(result.benchmark.rawValue) {
+                        Text(result.configuration + " · " + result.benchmark.snapshot).font(.caption)
+                        ForEach(result.labels, id: \.self) { label in
+                            if let i = result.labels.firstIndex(of: label), result.values.indices.contains(i), !(result.benchmark == .coding && i == 2) { LabeledContent(label, value: result.format(i)) }
+                        }
+                        Link("Источник Eval ↗", destination: result.benchmark.url)
+                    }
+                }
+                if product.evals.isEmpty { Text("Нет подтверждённой оценки").foregroundStyle(.secondary) }
+                Section {
+                    Button(store.prefs.pins.contains(id) ? "Убрать из избранного" : "В избранное") { store.pin(product) }
+                    ForEach(store.prefs.groups) { group in
+                        Button { store.toggleGroup(id, group: group.id) } label: {
+                            HStack { Text(group.name); Spacer(); if group.members.contains(id) { Image(systemName: "checkmark") } }
+                        }
+                    }
+                    Button("Скрыть из рейтинга", role: .destructive) {
+                        store.prefs.hidden.insert(id); store.prefs.pins.remove(id); store.save(); dismiss()
+                    }
+                }
+            }
+        }.navigationTitle(store.products.first(where: { $0.id == id })?.name ?? "Детали")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
+    }
+}
+struct ConnectView: View {
+    let store: RadarStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var username = ""
+    var body: some View {
+        Form {
+            Section("Публичный профиль") {
+                TextField("Username Hugging Face", text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button {
+                    Task { await store.connect(username); if store.message == nil { dismiss() } }
+                } label: { if store.syncing { ProgressView() } else { Text("Импортировать") } }
+                    .disabled(store.syncing || username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Text("Импорт публичных лайков и Collections. Пароль и токен не требуются.").font(.caption)
+                if let message = store.message { Text(message).foregroundStyle(.orange) }
+            }
+        }.navigationTitle("Hugging Face")
+            .onAppear { username = store.prefs.hfUsername }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
+    }
+}
+struct NewGroupView: View {
+    let store: RadarStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    var body: some View {
+        Form {
+            TextField("Название списка", text: $name)
+            Button("Создать") {
+                store.prefs.groups.append(WatchGroup(name: name.trimmingCharacters(in: .whitespacesAndNewlines)))
+                store.save(); dismiss()
+            }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Text("Добавляй объекты в список через карточку агента, модели или HF.").font(.caption)
+        }.navigationTitle("Новый список")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
+    }
+}
+struct HFDetailView: View {
+    let store: RadarStore
+    let entry: HFEntry
+    @Environment(\.dismiss) private var dismiss
+    @State private var meta: HFMetadata?
+    @State private var error: String?
+    @State private var busy = false
+    private var cache: String { "hfmeta-" + Data(entry.id.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_") + ".json" }
+    var body: some View {
+        List {
+            Section {
+                Text(entry.repo).font(.headline)
+                Text(entry.type.capitalized).foregroundStyle(.secondary)
+                if let url = entry.url { Link("Открыть на Hugging Face", destination: url) }
+                if let meta {
+                    if let sha = meta.sha { LabeledContent("Revision", value: String(sha.prefix(12))) }
+                    if let date = meta.lastModified { LabeledContent("Обновлено", value: String(date.prefix(10))) }
+                    if let likes = meta.likes { LabeledContent("Likes", value: String(likes)) }
+                    if let downloads = meta.downloads { LabeledContent("Downloads", value: String(downloads)) }
+                    if let pipeline = meta.pipeline_tag { LabeledContent("Task", value: pipeline) }
+                }
+                if busy { ProgressView() }
+                if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+            }
+            Section {
+                Button(store.prefs.hfBookmarks[entry.id] == nil ? "В избранное" : "Убрать из избранного") { store.bookmark(entry) }
+                ForEach(store.prefs.groups) { group in
+                    Button {
+                        if !group.members.contains(entry.id) { store.prefs.hfGroupEntries[entry.id] = entry }
+                        store.toggleGroup(entry.id, group: group.id)
+                    } label: {
+                        HStack { Text(group.name); Spacer(); if group.members.contains(entry.id) { Image(systemName: "checkmark") } }
+                    }
+                }
+            }
+        }.navigationTitle("Hugging Face")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
+            .task(id: entry.id) {
+                meta = DiskStore.load(HFMetadata.self, cache)
+                guard ["model", "space", "dataset"].contains(entry.type) else { return }
+                busy = true; defer { busy = false }
+                do {
+                    let result = try await HFClient().metadata(entry)
+                    try DiskStore.save(result, cache)
+                    meta = result
+                } catch { self.error = error.localizedDescription }
+            }
+    }
+}

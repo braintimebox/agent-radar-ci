@@ -1,0 +1,28 @@
+import json, pathlib, math
+rows=json.loads(pathlib.Path("App/catalog.json").read_text())
+index={(r['kind'],r['name']):r['v'] for r in rows}
+assert len(rows)==len(index)
+for (kind,name),v in index.items():
+    assert len(v)==[3,5,2,3][kind] and all(math.isfinite(x) and x>=0 for x in v)
+assert index[0,'Muse']==[28.9,26.6,34.9]
+assert index[0,'Hermes'][0]==19.7 and index[1,'Hermes'][0]==49.4
+assert all((0,n) not in index and (3,n) in index for n in ('Mem0','MIRIX','Supermemory'))
+assert (0,'DeepSeek Harness') not in index
+print('Catalog OK', [sum(k==j for k,n in index) for j in range(4)])
+
+# Source-level acceptance gates; runtime behavior is tested by Tests/main.swift on macOS.
+source = pathlib.Path("App/Radar.swift").read_text()
+core = pathlib.Path("App/RadarCore.swift").read_text()
+hf = pathlib.Path("App/HuggingFace.swift").read_text()
+assert 'case agents = "Agents", models = "Models", watchlist = "Watchlist"' in source
+assert 'var coding = false' in core and 'var personal = true' in core
+assert 'let key = Product.key(row.name, kind)' in core and 'p.evals.append' in core
+assert 'AddProductView' in source and '.searchable(text: $search' in source
+assert 'URLRequest(url: url' in hf and '"/api/" + path' in hf
+assert 'value: username' in hf and 'collections/" + preview.slug' in hf
+assert 'value(forHTTPHeaderField: "Link")' in hf
+assert 'options: .atomic' in core and 'DiskStore.save(result, Self.cacheKey)' in source
+assert 'case .rateLimit' in source and '6 * 3600' in source
+assert 'Authorization' not in hf and 'POST' not in hf
+assert 'Link("Источник Eval ↗", destination: result.benchmark.url)' in source
+print("A4.3 source gates OK")

@@ -1,0 +1,154 @@
+import Foundation
+
+enum Benchmark: String, Codable, CaseIterable, Identifiable {
+    case personal = "PersonalAgentEval"
+    case coding = "Harness Leaderboard"
+    case models = "Agent Arena"
+    var id: String { rawValue }
+    var url: URL {
+        switch self {
+        case .personal: return URL(string: "https://paeval.com/benchmarks/personal-agent-eval-expanded")!
+        case .coding: return URL(string: "https://harness-hub-harness-leaderboard.hf.space/")!
+        case .models: return URL(string: "https://arena.ai/leaderboard/agent?mode=thought")!
+        }
+    }
+    var snapshot: String {
+        switch self { case .personal: return "13.12.2026"; case .coding: return "v0.1.24"; case .models: return "23.12.2026" }
+    }
+}
+
+struct LegacyItem: Codable {
+    let name: String
+    let kind: Int
+    let v: [Double]
+    let info: String
+}
+enum ProductKind: String, Codable { case agent, model, memory }
+struct EvalResult: Codable, Identifiable {
+    let benchmark: Benchmark
+    let configuration: String
+    let values: [Double]
+    var id: String { benchmark.rawValue + "/" + configuration }
+    var score: Double? { values.first }
+    var labels: [String] {
+        switch benchmark {
+        case .personal: return ["Общий", "Разовые", "Долгие"]
+        case .coding: return ["Общий", "Цена попытки", "Надёжность 3/3", "Terminal-Bench", "DeepSWE"]
+        case .models: return ["Индекс", "Цена задачи"]
+        }
+    }
+    func format(_ index: Int) -> String {
+        guard values.indices.contains(index) else { return "—" }
+        if index == 1 && benchmark != .personal { return "$" + String(values[index]) }
+        if benchmark == .models { return String(Int(values[index])) }
+        return String(format: "%.1f%%", values[index])
+    }
+}
+struct Product: Codable, Identifiable {
+    let id: String
+    let name: String
+    let kind: ProductKind
+    var info: String
+    var evals: [EvalResult]
+    static func key(_ name: String, _ kind: ProductKind) -> String { kind.rawValue + "/" + name.lowercased() }
+    func result(_ benchmark: Benchmark, wonder: Bool) -> EvalResult? {
+        evals.first { $0.benchmark == benchmark && (name != "Muse" || $0.configuration == (wonder ? "Wonder" : "Spark")) }
+    }
+    var searchText: String {
+        name + " " + info + (name == "Muse" ? " Meta Muse Spark Wonder" : "") + (name == "Hermes" ? " Nous Hermes Agent" : "")
+    }
+    static func catalog(_ rows: [LegacyItem]) -> [Product] {
+        var index: [String: Product] = [:]
+        for row in rows {
+            let kind: ProductKind = row.kind == 2 ? .model : row.kind == 3 ? .memory : .agent
+            let key = Product.key(row.name, kind)
+            let benchmark: Benchmark = row.kind == 1 ? .coding : row.kind == 2 ? .models : .personal
+            let config = row.name == "Muse" ? "Spark" : row.kind == 2 ? row.info : "Конфигурация не уточнена"
+            var p = index[key] ?? Product(id: key, name: row.name, kind: kind, info: row.info, evals: [])
+            if !row.v.isEmpty { p.evals.append(EvalResult(benchmark: benchmark, configuration: config, values: row.v)) }
+            if row.name == "Muse" && row.kind == 0 && !row.v.isEmpty {
+                p.evals.append(EvalResult(benchmark: .personal, configuration: "Wonder", values: [65.1, 66.1, 62.8]))
+            }
+            index[key] = p
+        }
+        return index.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+}
+struct WatchGroup: Codable, Identifiable {
+    var id = UUID()
+    var name: String
+    var members: Set<String> = []
+}
+struct Preferences: Codable {
+    var pins: Set<String> = ["agent/dots","agent/grok bot","agent/muse","agent/hermes","agent/openbot","agent/openhuman","agent/nubobot"]
+    var hidden: Set<String> = []
+    var custom: [Product] = ["OpenBot","OpenHuman","NuboBot"].map { Product(id: Product.key($0, .agent), name: $0, kind: .agent, info: "Ожидает Eval", evals: []) }
+    var personal = true
+    var coding = false
+    var wonder = false
+    var benchmark = Benchmark.personal
+    var groups: [WatchGroup] = []
+    var hfUsername = ""
+    var hfBookmarks: [String: HFEntry] = [:]
+    var hfGroupEntries: [String: HFEntry] = [:]
+    static func migrate(_ data: Data?) -> Preferences {
+        guard let data, let old = try? JSONDecoder().decode(LegacyPrefs.self, from: data) else { return Preferences() }
+        var p = Preferences()
+        func key(_ s: String) -> String? {
+            let a = s.split(separator: "/", maxSplits: 1)
+            guard a.count == 2, let k = Int(a[0]) else { return nil }
+            let kind: ProductKind = k == 2 ? .model : k == 3 ? .memory : .agent
+            return Product.key(String(a[1]), kind)
+        }
+        p.pins = Set(old.pins.compactMap(key))
+        p.hidden = Set(old.hidden.compactMap(key)).subtracting(p.pins)
+        p.custom = Product.catalog(old.added)
+        p.wonder = old.wonder
+        return p
+    }
+    private struct LegacyPrefs: Codable {
+        let pins: Set<String>
+        let hidden: Set<String>
+        let added: [LegacyItem]
+        let wonder: Bool
+    }
+    mutating func normalizeBenchmark() {
+        if benchmark == .coding && !coding && personal { benchmark = .personal }
+        if benchmark == .personal && !personal && coding { benchmark = .coding }
+        if benchmark == .models { benchmark = personal ? .personal : .coding }
+    }
+}
+enum Ranking {
+    static func agents(_ products: [Product], _ prefs: Preferences) -> [Product] {
+        let visible = products.filter { p in
+            guard p.kind == .agent, !prefs.hidden.contains(p.id) else { return false }
+            let personal = p.evals.contains { $0.benchmark == .personal }
+            let coding = p.evals.contains { $0.benchmark == .coding }
+            return (prefs.personal && (personal || !coding)) || (prefs.coding && coding)
+        }
+        return sorted(visible, prefs, prefs.benchmark)
+    }
+    static func sorted(_ products: [Product], _ prefs: Preferences, _ benchmark: Benchmark) -> [Product] {
+        products.sorted { a,b in
+            let ap = prefs.pins.contains(a.id), bp = prefs.pins.contains(b.id)
+            if ap != bp { return ap }
+            let av = a.result(benchmark, wonder: prefs.wonder)?.score, bv = b.result(benchmark, wonder: prefs.wonder)?.score
+            if av != bv { return (av ?? -1) > (bv ?? -1) }
+            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        }
+    }
+}
+enum DiskStore {
+    static func file(_ name: String) throws -> URL {
+        let dir = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("AgentRadar", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent(name)
+    }
+    static func load<T: Decodable>(_ type: T.Type, _ name: String) -> T? {
+        guard let url = try? file(name), let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+    static func save<T: Encodable>(_ value: T, _ name: String) throws {
+        try JSONEncoder().encode(value).write(to: file(name), options: .atomic)
+    }
+}
