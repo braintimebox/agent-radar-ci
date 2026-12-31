@@ -119,20 +119,24 @@ struct Preferences: Codable {
     }
 }
 enum Ranking {
-    static func agents(_ products: [Product], _ prefs: Preferences) -> [Product] {
+    static func agents(_ products: [Product], _ prefs: Preferences, metric: Int = 0) -> [Product] {
         let visible = products.filter { p in
             guard p.kind == .agent, !prefs.hidden.contains(p.id) else { return false }
             let personal = p.evals.contains { $0.benchmark == .personal }
             let coding = p.evals.contains { $0.benchmark == .coding }
             return (prefs.personal && (personal || !coding)) || (prefs.coding && coding)
         }
-        return sorted(visible, prefs, prefs.benchmark)
+        return sorted(visible, prefs, prefs.benchmark, metric: metric)
     }
-    static func sorted(_ products: [Product], _ prefs: Preferences, _ benchmark: Benchmark) -> [Product] {
+    static func sorted(_ products: [Product], _ prefs: Preferences, _ benchmark: Benchmark, metric: Int = 0) -> [Product] {
         products.sorted { a,b in
             let ap = prefs.pins.contains(a.id), bp = prefs.pins.contains(b.id)
             if ap != bp { return ap }
-            let av = a.result(benchmark, wonder: prefs.wonder)?.score, bv = b.result(benchmark, wonder: prefs.wonder)?.score
+            func score(_ p: Product) -> Double? {
+                guard let values = p.result(benchmark, wonder: prefs.wonder)?.values, values.indices.contains(metric) else { return nil }
+                return values[metric]
+            }
+            let av = score(a), bv = score(b)
             if av != bv { return (av ?? -1) > (bv ?? -1) }
             return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
         }

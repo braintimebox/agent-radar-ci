@@ -51,6 +51,20 @@ struct HFMetadata: Codable {
     let pipeline_tag: String?
     let tags: [String]?
 }
+struct HFTrendingModel: Codable, Identifiable {
+    let id: String
+    let likes: Int?
+    let downloads: Int?
+    let pipeline_tag: String?
+    var entry: HFEntry { HFEntry(type: "model", repo: id) }
+    var summary: String {
+        [pipeline_tag, likes.map { "♥ " + String($0) }].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+struct HFHotSnapshot: Codable {
+    let fetchedAt: Date
+    let models: [HFTrendingModel]
+}
 struct HFSnapshot: Codable {
     let username: String
     let fetchedAt: Date
@@ -128,6 +142,11 @@ struct HFClient {
         var seen = Set<String>()
         let entries = likes.map { HFEntry(type: $0.repo.type, repo: $0.repo.name) }.filter { seen.insert($0.id).inserted }
         return HFSnapshot(username: username, fetchedAt: Date(), likes: entries, collections: collections)
+    }
+    func trendingModels() async throws -> [HFTrendingModel] {
+        let url = try endpoint("models", query: [.init(name: "sort", value: "trendingScore"), .init(name: "direction", value: "-1"), .init(name: "limit", value: "10")])
+        let (data, _) = try await fetch(url)
+        return try JSONDecoder().decode([HFTrendingModel].self, from: data)
     }
     func metadata(_ entry: HFEntry) async throws -> HFMetadata {
         let type: String

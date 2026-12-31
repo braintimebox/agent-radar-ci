@@ -14,6 +14,10 @@ import Observation
     let catalogLoaded: Bool
     var prefs: Preferences
     var snapshot: HFSnapshot?
+    var hot: HFHotSnapshot?
+    var hotLoading = false
+    var hotError: String?
+    var hotRetry: Date?
     var syncing = false
     var message: String?
     var retryAfter: Date?
@@ -26,6 +30,7 @@ import Observation
         prefs.normalizeBenchmark()
         let cached = DiskStore.load(HFSnapshot.self, Self.cacheKey)
         snapshot = cached?.username == prefs.hfUsername ? cached : nil
+        hot = DiskStore.load(HFHotSnapshot.self, "hf-hot.v1.json")
     }
     var products: [Product] {
         let ids = Set(base.map(\.id))
@@ -67,6 +72,35 @@ import Observation
     func bookmark(_ entry: HFEntry) {
         if prefs.hfBookmarks[entry.id] != nil { prefs.hfBookmarks.removeValue(forKey: entry.id) }
         else { prefs.hfBookmarks[entry.id] = entry }
+        save()
+    }
+    var hfFavorites: [HFEntry] {
+        var index = prefs.hfBookmarks
+        for entry in snapshot?.likes ?? [] { index[entry.id] = entry }
+        return index.values.sorted { $0.repo.localizedCaseInsensitiveCompare($1.repo) == .orderedAscending }
+    }
+    func refreshHot(force: Bool = false) async {
+        guard !hotLoading, hotRetry.map({ $0 <= Date() }) ?? true else { return }
+        if !force, let hot, Date().timeIntervalSince(hot.fetchedAt) < 6 * 3600 { return }
+        hotLoading = true; hotError = nil
+        defer { hotLoading = false }
+        do {
+            let result = HFHotSnapshot(fetchedAt: Date(), models: try await HFClient().trendingModels())
+            try DiskStore.save(result, "hf-hot.v1.json")
+            hot = result
+        } catch {
+            if let hf = error as? HFError, case .rateLimit(let seconds) = hf { hotRetry = Date().addingTimeInterval(Double(seconds ?? 300)) }
+            if !(error is CancellationError) { hotError = error.localizedDescription }
+        }
+    }
+    func importCollection(_ collection: HFCollection) {
+        let entries = collection.uniqueEntries
+        for entry in entries { prefs.hfGroupEntries[entry.id] = entry }
+        if let i = prefs.groups.firstIndex(where: { $0.name == collection.title }) {
+            prefs.groups[i].members.formUnion(entries.map(\.id))
+        } else {
+            prefs.groups.append(WatchGroup(name: collection.title, members: Set(entries.map(\.id))))
+        }
         save()
     }
     func connect(_ raw: String) async {
@@ -119,12 +153,14 @@ enum RadarSheet: Identifiable {
     @State private var store = RadarStore()
     @State private var tab = RadarTab.agents
     @State private var sheet: RadarSheet?
+    @State private var personalMetric = 0
+    @State private var hfFilter = "All"
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
         TabView(selection: $tab) {
             ForEach(RadarTab.allCases) { t in
                 NavigationStack {
-                    VStack(spacing: 0) {
+                    VStack(spacing: 10) {
                         header(t)
                         switch t {
                         case .agents: rating(models: false)
@@ -155,20 +191,20 @@ enum RadarSheet: Identifiable {
         .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await store.refresh() } } }
     }
     private func header(_ t: RadarTab) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "scope").font(.title2.weight(.semibold)).foregroundStyle(.mint)
-            Text("Agent Radar").font(.title2.bold()).lineLimit(1).minimumScaleFactor(0.8)
-            Spacer(minLength: 0)
-            Button { sheet = .settings } label: { Image(systemName: "gearshape").frame(width: 38, height: 44) }.accessibilityLabel("Настройки")
-            Button { sheet = .search } label: { Image(systemName: "magnifyingglass").frame(width: 38, height: 44) }.accessibilityLabel("Поиск")
-            Button { sheet = t == .watchlist ? .group : .add(t == .models ? .model : .agent) } label: { Image(systemName: "plus").frame(width: 38, height: 44) }.accessibilityLabel(t == .watchlist ? "Новый список" : "Добавить")
-        }.font(.title3).foregroundStyle(.white).buttonStyle(.plain).padding(.horizontal, 16).padding(.bottom, 4)
+        HStack {
+            Image(systemName: "scope").foregroundStyle(.mint)
+            Text("Agent Radar").bold()
+            Spacer()
+            Button { sheet = .search } label: { Image(systemName: "magnifyingglass").frame(width: 44, height: 44) }.accessibilityLabel("Поиск")
+            Button { sheet = t == .watchlist ? .group : .add(t == .models ? .model : .agent) } label: { Image(systemName: "plus").frame(width: 44, height: 44) }.accessibilityLabel("Добавить")
+        }.font(.title2).tint(.white).padding(.top, 8).padding(.horizontal, 16)
     }
     private func rating(models: Bool) -> some View {
         let benchmark = models ? Benchmark.models : store.prefs.benchmark
-        let rows = models ? store.models : store.agents
+        let metric = !models && benchmark == .personal ? personalMetric : 0
+        let rows = models ? store.models : Ranking.agents(store.products, store.prefs, metric: metric)
         let active = models || store.prefs.personal || store.prefs.coding
-        return VStack(spacing: 8) {
+        return VStack(spacing: 10) {
             HStack(alignment: .center) {
                 if models {
                     benchmarkLabel("Models", benchmark: benchmark, selectable: false)
@@ -185,7 +221,17 @@ enum RadarSheet: Identifiable {
                 }
                 Spacer()
                 if active { Link("Eval ↗", destination: benchmark.url).font(.subheadline.weight(.semibold)) }
-            }.padding(.bottom, 4)
+            }
+            if !models && benchmark == .personal && active {
+                Picker("Критерий", selection: $personalMetric) {
+                    Text("Общий").tag(0); Text("Разовые").tag(1); Text("Долгие").tag(2)
+                }.pickerStyle(.segmented)
+            }
+            HStack {
+                Text(benchmark.rawValue + " · " + benchmark.snapshot.replacingOccurrences(of: ".2026", with: ".26"))
+                Spacer()
+                Button("Снимок  ☰") { sheet = .settings }
+            }.font(.caption).foregroundStyle(.secondary)
             if !store.catalogLoaded { Text("Нет каталога").font(.caption).foregroundStyle(.orange) }
             if rows.isEmpty {
                 ContentUnavailableView {
@@ -204,10 +250,10 @@ enum RadarSheet: Identifiable {
                                         .foregroundStyle(pinned ? Color.yellow : Color.secondary)
                                     Spacer()
                                     Text(String(sectionRows.count)).foregroundStyle(.secondary)
-                                }.font(.caption.weight(.medium)).padding(.vertical, 8)
+                                }.font(.caption).padding(.vertical, 10)
                                 ForEach(sectionRows) { product in
-                                    row(product, benchmark: benchmark)
-                                        .padding(.vertical, 6)
+                                    row(product, benchmark: benchmark, metric: metric)
+                                        .padding(.vertical, 9)
                                     Divider()
                                 }
                             }
@@ -223,7 +269,6 @@ enum RadarSheet: Identifiable {
                 Text(title).font(.title3.bold())
                 if selectable { Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.mint) }
             }.foregroundStyle(.primary)
-            Text(benchmark.rawValue + " · " + benchmark.snapshot).font(.caption).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
     private func benchmarkChoice(_ benchmark: Benchmark) -> some View {
@@ -235,19 +280,18 @@ enum RadarSheet: Identifiable {
             else { Text(benchmark.rawValue) }
         }
     }
-    private func row(_ product: Product, benchmark: Benchmark) -> some View {
-        HStack(spacing: 8) {
+    private func row(_ product: Product, benchmark: Benchmark, metric: Int) -> some View {
+        HStack(spacing: 4) {
             Button { sheet = .detail(product.id) } label: {
                 HStack {
-                    Text(String(product.name.prefix(1))).font(.headline).frame(width: 38, height: 38)
-                        .background(.mint.opacity(0.13), in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(.mint)
+                    BrandMark(name: product.name, fallback: product.kind == .model ? "cpu" : "person.crop.circle")
                     VStack(alignment: .leading, spacing: 3) {
                         Text(product.name).font(.subheadline.bold()).lineLimit(2)
                         Text(product.name == "Muse" ? "Meta · " + (store.prefs.wonder ? "Wonder" : "Spark") : product.info)
                             .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                     Spacer()
-                    Text(product.result(benchmark, wonder: store.prefs.wonder)?.format(0) ?? "—")
+                    Text(product.result(benchmark, wonder: store.prefs.wonder)?.format(metric) ?? "—")
                         .font(.title3.weight(.semibold)).monospacedDigit()
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -271,14 +315,12 @@ enum RadarSheet: Identifiable {
                 } label: {
                     HStack { Label("Избранное", systemImage: "star.fill"); Spacer(); Text(String(store.prefs.pins.count + store.prefs.hfBookmarks.count)).foregroundStyle(.secondary) }
                 }
-                if store.prefs.hfUsername.isEmpty {
-                    Button { sheet = .connect } label: { Label("Подключить Hugging Face", systemImage: "link") }
-                } else {
-                    NavigationLink { hfLibrary } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label("Hugging Face", systemImage: "square.stack")
-                            Text("@" + store.prefs.hfUsername).font(.caption).foregroundStyle(.secondary)
-                        }
+                NavigationLink { hfLibrary } label: {
+                    HStack {
+                        BrandMark(name: "Hugging Face", fallback: "globe", size: 28)
+                        Text("Hugging Face")
+                        Spacer()
+                        if !store.prefs.hfUsername.isEmpty { Text("@" + store.prefs.hfUsername).font(.caption).foregroundStyle(.secondary) }
                     }
                 }
             }
@@ -296,6 +338,13 @@ enum RadarSheet: Identifiable {
                     }
                 }
                 Button { sheet = .group } label: { Label("Создать список", systemImage: "plus.circle") }
+                if let collections = store.snapshot?.collections, !collections.isEmpty {
+                    Menu {
+                        ForEach(collections) { collection in
+                            Button(collection.title) { store.importCollection(collection) }
+                        }
+                    } label: { Label("Импорт Collections", systemImage: "square.and.arrow.down") }
+                }
             }
             Section {
                 NavigationLink {
@@ -308,41 +357,45 @@ enum RadarSheet: Identifiable {
     }
     private var hfLibrary: some View {
         List {
-            Section {
-                HStack {
-                    Text("@" + store.prefs.hfUsername)
-                    Spacer()
-                    if store.syncing { ProgressView() }
-                    Button("Профиль") { sheet = .connect }.buttonStyle(.borderless)
-                    Button { Task { await store.refresh(force: true) } } label: { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(.borderless).disabled(store.syncing).accessibilityLabel("Обновить Hugging Face")
+            Section("Hot") {
+                ForEach(store.hot?.models ?? []) { model in
+                    hfRow(model.entry, subtitle: model.summary)
                 }
+                if store.hotLoading { ProgressView() }
+                if let error = store.hotError { Text(error).font(.caption).foregroundStyle(.orange) }
+                if store.hot == nil && !store.hotLoading && store.hotError == nil {
+                    Text("Загрузка моделей…").foregroundStyle(.secondary)
+                }
+            }
+            Section("Favorites") {
+                Picker("Тип", selection: $hfFilter) {
+                    Text("All").tag("All"); Text("Models").tag("model"); Text("Spaces").tag("space")
+                }.pickerStyle(.segmented)
+                if store.prefs.hfUsername.isEmpty {
+                    Button("Подключить профиль HF") { sheet = .connect }
+                }
+                let entries = store.hfFavorites.filter { ($0.type == "model" || $0.type == "space") && (hfFilter == "All" || $0.type == hfFilter) }
+                ForEach(entries) { hfRow($0) }
+                if entries.isEmpty { Text("Нет избранного").font(.caption).foregroundStyle(.secondary) }
                 if let message = store.message { Text(message).font(.caption).foregroundStyle(.orange) }
-                if let snapshot = store.snapshot {
-                    Text("Обновлено: " + snapshot.fetchedAt.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
-                }
             }
-            if let snapshot = store.snapshot {
-                Section("Избранное на Hugging Face") {
-                    ForEach(["model", "space", "dataset"], id: \.self) { type in
-                        let entries = snapshot.likes.filter { $0.type == type }
-                        NavigationLink { List(entries) { hfRow($0) }.navigationTitle(type.capitalized + "s").toolbar(.visible, for: .navigationBar) } label: {
-                            HStack { Text(type == "model" ? "Models" : type == "space" ? "Spaces" : "Datasets"); Spacer(); Text(String(entries.count)).foregroundStyle(.secondary) }
-                        }
-                    }
-                    NavigationLink {
-                        List(snapshot.collections) { collection in
-                            NavigationLink {
-                                List {
-                                    if let url = HFEntry(type: "collection", repo: collection.slug).url { Link("Открыть на HF", destination: url) }
-                                    ForEach(collection.uniqueEntries) { hfRow($0) }
-                                }.navigationTitle(collection.title).toolbar(.visible, for: .navigationBar)
-                            } label: { Text(collection.title) }
-                        }.navigationTitle("Collections").toolbar(.visible, for: .navigationBar)
-                    } label: { HStack { Text("Collections"); Spacer(); Text(String(snapshot.collections.count)).foregroundStyle(.secondary) } }
-                }
+            Section("Datasets") {
+                let datasets = store.hfFavorites.filter { $0.type == "dataset" }
+                ForEach(datasets) { hfRow($0) }
+                if datasets.isEmpty { Text("Нет сохранённых датасетов").font(.caption).foregroundStyle(.secondary) }
             }
-        }.navigationTitle("Hugging Face").toolbar(.visible, for: .navigationBar).refreshable { await store.refresh(force: true) }
+        }.listStyle(.insetGrouped)
+        .navigationTitle("Hugging Face").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { sheet = .connect } label: { Image(systemName: "person.crop.circle") }.accessibilityLabel("Профиль HF")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { Task { await store.refreshHot(force: true); await store.refresh(force: true) } } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Обновить Hugging Face")
+            }
+        }
+        .task { await store.refreshHot(); await store.refresh() }
+        .refreshable { await store.refreshHot(force: true); await store.refresh(force: true) }
     }
     private func groupHF(_ group: WatchGroup) -> [HFEntry] {
         var index = store.prefs.hfGroupEntries
@@ -350,14 +403,24 @@ enum RadarSheet: Identifiable {
         for e in store.snapshot?.entries ?? [] { index[e.id] = e }
         return group.members.compactMap { index[$0] }.sorted { $0.repo < $1.repo }
     }
-    private func hfRow(_ entry: HFEntry) -> some View {
-        Button { sheet = .hf(entry) } label: {
-            HStack {
-                VStack(alignment: .leading) { Text(entry.repo).font(.subheadline); Text(entry.type.capitalized).font(.caption).foregroundStyle(.secondary) }
-                Spacer()
-                if store.prefs.hfBookmarks[entry.id] != nil { Image(systemName: "star.fill").foregroundStyle(.yellow) }
-            }
-        }.buttonStyle(.plain)
+    private func hfRow(_ entry: HFEntry, subtitle: String? = nil) -> some View {
+        HStack(spacing: 8) {
+            Button { sheet = .hf(entry) } label: {
+                HStack(spacing: 8) {
+                    BrandMark(name: entry.repo, fallback: entry.type == "dataset" ? "cylinder" : entry.type == "space" ? "app" : "cpu", size: 32)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(entry.repo).font(.subheadline.weight(.semibold))
+                        Text(subtitle ?? entry.type.capitalized).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Button { store.bookmark(entry) } label: {
+                Image(systemName: store.prefs.hfBookmarks[entry.id] == nil ? "star" : "star.fill")
+                    .foregroundStyle(store.prefs.hfBookmarks[entry.id] == nil ? Color.gray : Color.yellow)
+                    .frame(width: 44, height: 44)
+            }.buttonStyle(.borderless).accessibilityLabel("Сохранить локально " + entry.repo)
+        }
     }
     private var settings: some View {
         List {

@@ -1,0 +1,3 @@
+Brand artwork: LobeHub @lobehub/icons (MIT), https://github.com/lobehub/lobe-icons
+Hermes artwork: Nous Research, https://github.com/NousResearch/hermes-agent/blob/main/assets/nous-girl-white.svg
+Brand marks identify their respective products/providers; no affiliation is implied.

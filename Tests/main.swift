@@ -44,3 +44,10 @@ check(!HFClient.allowed(URL(string: "https://example.com/api/users/demo/likes")!
 check(HFClient.validUsername("test-user_1") && !HFClient.validUsername("../admin"), "Username validation")
 check(HFEntry(type: "space", repo: "demo/model").url?.absoluteString == "https://huggingface.co/spaces/demo/model", "Space URL")
 print("Core checks complete")
+let hot = try JSONDecoder().decode([HFTrendingModel].self, from: Data(#"[{"id":"demo/model","likes":12,"downloads":40,"pipeline_tag":"text-generation"}]"#.utf8))
+check(hot.first?.entry.id == "hf/model/demo/model", "Trending model schema")
+check(hot.first?.summary == "text-generation · ♥ 12", "Trending model metadata")
+var rankPrefs = Preferences(); rankPrefs.pins = []
+let longRank = Ranking.agents(catalog, rankPrefs, metric: 2)
+let longScores = longRank.compactMap { $0.result(.personal, wonder: false)?.values[2] }
+check(longScores == longScores.sorted(by: >), "Long-session ranking uses selected metric")
