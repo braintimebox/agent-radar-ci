@@ -26,7 +26,6 @@ struct BrandMark: View {
         "hugging face": "huggingface-color",
     ]
     static let symbols: [String: (String, Color)] = [
-        "nubobot": ("cloud.fill", .cyan),
         "openbot": ("antenna.radiowaves.left.and.right", .mint),
         "instinct": ("waveform.path.ecg", .orange),
         "town": ("building.2.fill", .blue),

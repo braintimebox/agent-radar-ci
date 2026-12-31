@@ -189,28 +189,46 @@ enum HFUse: String, CaseIterable {
         }
     }
 }
-enum HFScale: String, CaseIterable {
-    case any = "Размер", tiny = "До 1B", small = "1–3B", medium = "3–8B", large = "8–14B", xl = "14–32B", huge = "32–70B", giant = "От 70B"
+struct HFScale: Hashable {
+    static let stops = ["0","100M","250M","500M","750M","1B","1500M","2B","3B","4B","5B","6B","7B","8B","9B","10B","12B","14B","16B","20B","24B","27B","32B","40B","48B","64B","70B","100B","120B","200B","400B","700B","1000B","∞"]
+    static let last = stops.count - 1
+    var low = 0
+    var high = last
+    static let any = HFScale()
+    static let tiny = HFScale(high: 5)
+    static let medium = HFScale(low: 8, high: 13)
+    var label: String {
+        if self == .any { return "Размер" }
+        if low == 0 { return "До " + Self.stops[high] }
+        if high == Self.last { return "От " + Self.stops[low] }
+        return Self.stops[low] + "–" + Self.stops[high]
+    }
     var bounds: String? {
-        switch self {
-        case .any: return nil
-        case .tiny: return "max:1B"
-        case .small: return "min:1B,max:3B"
-        case .medium: return "min:3B,max:8B"
-        case .large: return "min:8B,max:14B"
-        case .xl: return "min:14B,max:32B"
-        case .huge: return "min:32B,max:70B"
-        case .giant: return "min:70B"
-        }
+        var parts = [String]()
+        if low > 0 { parts.append("min:" + Self.stops[low]) }
+        if high < Self.last { parts.append("max:" + Self.stops[high]) }
+        return parts.isEmpty ? nil : parts.joined(separator: ",")
+    }
+    mutating func move(lower: Bool, to point: Int) {
+        if lower { low = min(high-1, max(0,point)) }
+        else { high = max(low+1, min(Self.last,point)) }
     }
 }
-struct HFQuery: Equatable {
+struct HFQuery: Hashable {
     var name = ""
-    var use = HFUse.any
+    var tasks: Set<HFUse> = []
     var scale = HFScale.any
+    var taskLabel: String {
+        if tasks.count > 1 { return "Задачи (" + String(tasks.count) + ")" }
+        return tasks.first?.rawValue ?? "Назначение"
+    }
+    func urls() throws -> [URL] {
+        let options = tasks.isEmpty ? [HFUse.any] : HFUse.allCases.filter { tasks.contains($0) }
+        return try options.map { try url(use: $0) }
+    }
     var term: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var active: Bool { !term.isEmpty || use != .any || scale != .any }
-    func url() throws -> URL {
+    var active: Bool { !term.isEmpty || !tasks.isEmpty || scale != .any }
+    func url(use: HFUse = .any) throws -> URL {
         var items = [URLQueryItem(name: "limit", value: "30")]
         if !term.isEmpty { items.append(.init(name: "search", value: term)) }
         else { items.append(.init(name: "sort", value: "trendingScore")) }

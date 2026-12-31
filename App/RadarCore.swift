@@ -88,9 +88,9 @@ struct WatchGroup: Codable, Identifiable {
     var collectionSlug: String? = nil
 }
 struct Preferences: Codable {
-    var pins: Set<String> = ["agent/dots","agent/grok bot","agent/muse","agent/hermes","agent/openbot","agent/openhuman","agent/nubobot"]
+    var pins: Set<String> = ["agent/dots","agent/grok bot","agent/muse","agent/hermes","agent/openbot","agent/openhuman"]
     var hidden: Set<String> = []
-    var custom: [Product] = ["OpenBot","OpenHuman","NuboBot"].map { Product(id: Product.key($0, .agent), name: $0, kind: .agent, info: "Ожидает Eval", evals: []) }
+    var custom: [Product] = ["OpenBot","OpenHuman"].map { Product(id: Product.key($0, .agent), name: $0, kind: .agent, info: "Ожидает Eval", evals: []) }
     var personal = true
     var coding = false
     var wonder = false
@@ -99,6 +99,17 @@ struct Preferences: Codable {
     var hfUsername = ""
     var hfBookmarks: [String: HFEntry] = [:]
     var hfGroupEntries: [String: HFEntry] = [:]
+    var removedLegacySeed: Bool? = nil
+    mutating func removeLegacySeed() {
+        guard removedLegacySeed != true else { return }
+        removedLegacySeed = true
+        let key = "agent/nubobot"
+        guard !groups.contains(where: { $0.members.contains(key) }),
+              let i = custom.firstIndex(where: { $0.id == key && $0.name == "NuboBot" && $0.info == "Ожидает Eval" && $0.evals.isEmpty }) else { return }
+        custom.remove(at: i)
+        pins.remove(key)
+        hidden.remove(key)
+    }
     mutating func importList(_ collection: HFCollection) {
         let items = collection.uniqueEntries
         for item in items { hfGroupEntries[item.id] = item }
@@ -203,5 +214,19 @@ enum ArenaBoard {
         order.compactMap { pair in
             products.first { $0.id == Product.key(pair.0, .model) && !hidden.contains($0.id) }
         }
+    }
+}
+
+extension ArenaBoard {
+    static func sections(_ products: [Product], _ prefs: Preferences) -> (favorites: [Product], top: [Product]) {
+        let eligible = products.filter { $0.kind == .model && !prefs.hidden.contains($0.id) }
+        let starred = eligible.filter { prefs.pins.contains($0.id) }.sorted {
+            let a = rank($0) ?? Int.max, b = rank($1) ?? Int.max
+            return a == b ? $0.id < $1.id : a < b
+        }
+        let favorites = Array(starred.prefix(3))
+        let ids = Set(favorites.map(\.id))
+        let top = leaders(eligible, hidden: ids)
+        return (favorites, Array(top.prefix(10 - favorites.count)))
     }
 }

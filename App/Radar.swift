@@ -38,6 +38,12 @@ import Observation
         base = ArenaBoard.complete(Product.catalog(rows ?? []))
         prefs = DiskStore.load(Preferences.self, Self.prefsKey) ?? Preferences.migrate(UserDefaults.standard.data(forKey: "preferences.v1"))
         prefs.normalizeBenchmark()
+        prefs.removeLegacySeed()
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-seedModels") {
+            for product in base where [2, 4, 8].contains(ArenaBoard.rank(product) ?? 0) { prefs.pins.insert(product.id) }
+        }
+        #endif
         let cached = DiskStore.load(HFSnapshot.self, Self.cacheKey)
         snapshot = cached?.username == prefs.hfUsername ? cached : nil
         hot = DiskStore.load(HFHotSnapshot.self, "hf-hot.v1.json")
@@ -165,26 +171,33 @@ enum RadarSheet: Identifiable {
     @State private var hfFilter = "All"
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
-        TabView(selection: $tab) {
-            ForEach(RadarTab.allCases) { t in
-                NavigationStack {
-                    VStack(spacing: 10) {
-                        header(t)
-                        switch t {
-                        case .agents: rating(models: false)
-                        case .models: modelBoard
-                        case .localAI: hfLibrary
+        GeometryReader { area in
+            VStack(spacing: 0) {
+                TabView(selection: $tab) {
+                    ForEach(RadarTab.allCases) { t in
+                        NavigationStack {
+                            VStack(spacing: 10) {
+                                header(t)
+                                switch t {
+                                case .agents: rating(models: false)
+                                case .models: modelBoard
+                                case .localAI: hfLibrary
+                                }
+                            }
+                            .background(Color.black)
+                            .toolbar(.hidden, for: .navigationBar)
                         }
+                        .toolbar(.hidden, for: .tabBar)
+                        .tag(t)
                     }
-                    .background(Color.black)
-                    .toolbar(.hidden, for: .navigationBar)
                 }
-                .toolbar(.hidden, for: .tabBar)
-                .tag(t)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                RadarNavigation(selection: $tab)
+                    .padding(.bottom, min(14, area.safeAreaInsets.bottom))
+                    .background(Color(white: 0.055))
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            RadarNavigation(selection: $tab)
+            .ignoresSafeArea(.container, edges: .bottom)
         }
         .sheet(item: $sheet) { route in
             NavigationStack {
@@ -228,12 +241,12 @@ enum RadarSheet: Identifiable {
         VStack(spacing: 8) {
             HStack {
                 Menu {
-                    Button("Топ-10") { allModels = false }
+                    Button("Обзор") { allModels = false }
                     Button("Все модели") { allModels = true }
                     Button("Настройки") { sheet = .settings }
                 } label: {
                     HStack(spacing: 5) {
-                        Text(allModels ? "Все модели" : "Топ-10").font(.title3.bold()).foregroundStyle(.white)
+                        Text(allModels ? "Все модели" : "Модели").font(.title3.bold()).foregroundStyle(.white)
                         Image(systemName: "chevron.down").font(.caption.bold())
                     }
                 }
@@ -255,23 +268,39 @@ enum RadarSheet: Identifiable {
                     }
                 }
             } else {
-                let top = ArenaBoard.leaders(store.products, hidden: store.prefs.hidden)
-                if top.isEmpty {
+                let groups = ArenaBoard.sections(store.products, store.prefs)
+                let shown = groups.favorites + groups.top
+                if shown.isEmpty {
                     ContentUnavailableView("Все модели скрыты", systemImage: "eye.slash", description: Text("Вернуть модели можно в настройках."))
                 } else {
                     GeometryReader { geo in
+                        let titles = (groups.favorites.isEmpty ? 0 : 1) + (groups.top.isEmpty ? 0 : 1)
+                        let rowHeight = min(58, max(1, (geo.size.height - CGFloat(titles * 23) - 6) / 10))
                         VStack(spacing: 0) {
-                            ForEach(top) { p in
-                                modelLine(p, rank: ArenaBoard.rank(p))
-                                    .frame(height: min(64, max(1, (geo.size.height - 2) / 10)))
-                                    .overlay(alignment: .bottom) { Divider() }
-                            }
+                            modelGroup(groups.favorites, title: "★  Избранное", pinned: true, height: rowHeight)
+                            modelGroup(groups.top, title: "Топ Agent Arena", pinned: false, height: rowHeight)
                         }
                     }
-                    if top.contains(where: { $0.name == "Gemini Helium" }) { Text("¹ Предварительный результат").font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+                    if shown.contains(where: { $0.name == "Gemini Helium" }) {
+                        Text("¹ Предварительный результат").font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
             }
         }.padding(.horizontal, 16)
+    }
+    @ViewBuilder private func modelGroup(_ items: [Product], title: String, pinned: Bool, height: CGFloat) -> some View {
+        if !items.isEmpty {
+            HStack {
+                Text(title).foregroundStyle(pinned ? Color.yellow : Color.secondary)
+                Spacer()
+                Text(String(items.count)).foregroundStyle(.secondary)
+            }.font(.caption).frame(height: 23)
+            ForEach(items) { p in
+                modelLine(p, rank: ArenaBoard.rank(p))
+                    .frame(height: height)
+                    .overlay(alignment: .bottom) { Divider() }
+            }
+        }
     }
     private func modelLine(_ p: Product, rank: Int?) -> some View {
         HStack(spacing: 0) {
@@ -464,7 +493,7 @@ enum RadarSheet: Identifiable {
     }
     @State private var searchRevision = 0
     #if targetEnvironment(simulator)
-    @State private var query = ProcessInfo.processInfo.arguments.contains("-testSearch") ? HFQuery(name: "Qwen", use: .text, scale: .medium) : HFQuery()
+    @State private var query = ProcessInfo.processInfo.arguments.contains("-testSearch") ? HFQuery(name: "Qwen", tasks: [.text], scale: .medium) : HFQuery()
     #else
     @State private var query = HFQuery()
     #endif
@@ -479,7 +508,7 @@ enum RadarSheet: Identifiable {
             if query.active {
                 HFMatches(query: query) { model in
                     hfRow(model.entry, subtitle: model.summary)
-                }.id(query.name + "|" + query.use.rawValue + "|" + query.scale.rawValue + String(searchRevision))
+                }.id(query).id(searchRevision)
             } else {
             Section("Hot") {
                 ForEach(store.hot?.models ?? []) { model in
@@ -753,6 +782,8 @@ struct HFDetailView: View {
 
 private struct HFControls: View {
     @Binding var query: HFQuery
+    @State private var showFilters = false
+    @State private var sizeFirst = false
     @FocusState private var focused: Bool
     var body: some View {
         VStack(spacing: 2) {
@@ -766,27 +797,25 @@ private struct HFControls: View {
                 }
             }.padding(.horizontal, 12).frame(minHeight: 40).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
             HStack(spacing: 14) {
-                Menu {
-                    Picker("Назначение", selection: $query.use) {
-                        ForEach(HFUse.allCases, id: \.self) { item in
-                            Text(item == .any ? "Все задачи" : item.rawValue).tag(item)
-                        }
-                    }
-                } label: { filterTitle(query.use.rawValue, query.use != .any) }
-                Menu {
-                    Picker("Число параметров", selection: $query.scale) {
-                        ForEach(HFScale.allCases, id: \.self) { item in
-                            Text(item == .any ? "Любой размер" : item.rawValue).tag(item)
-                        }
-                    }
-                    Text("1B = 1 млрд параметров")
-                } label: { filterTitle(query.scale.rawValue, query.scale != .any) }
+                Button { focused = false; sizeFirst = false; showFilters = true } label: {
+                    filterTitle(query.taskLabel, !query.tasks.isEmpty)
+                }
+                Button { focused = false; sizeFirst = true; showFilters = true } label: {
+                    filterTitle(query.scale.label, query.scale != .any)
+                }.fixedSize()
                 Spacer(minLength: 0)
                 if query.active {
                     Button("Сбросить") { query = HFQuery(); focused = false }.fixedSize()
                 }
             }.font(.subheadline).frame(minHeight: 42)
         }.padding(.horizontal, 16)
+        .sheet(isPresented: $showFilters) {
+            HFEditor(draft: query, sizeFirst: sizeFirst) { query = $0 }
+                .presentationDetents([.medium, .large])
+        }
+        #if targetEnvironment(simulator)
+        .onAppear { if ProcessInfo.processInfo.arguments.contains("-filters") { showFilters = true } }
+        #endif
     }
     private func filterTitle(_ title: String, _ active: Bool) -> some View {
         HStack(spacing: 4) {
@@ -799,7 +828,7 @@ private struct HFMatches<Row: View>: View {
     let query: HFQuery
     let row: (HFTrendingModel) -> Row
     @State private var results: [HFTrendingModel] = []
-    @State private var next: URL?
+    @State private var next: [URL] = []
     @State private var error: String?
     @State private var busy = true
     @State private var revision = 0
@@ -812,7 +841,7 @@ private struct HFMatches<Row: View>: View {
                 Button("Повторить") { revision += 1 }
             } else if results.isEmpty {
                 Text("Моделей не найдено. Измени название или фильтры.").foregroundStyle(.secondary)
-            } else if next != nil {
+            } else if !next.isEmpty {
                 Button("Показать ещё") { revision += 1 }
             }
         }.task(id: revision) {
@@ -821,14 +850,26 @@ private struct HFMatches<Row: View>: View {
             defer { busy = false }
             do {
                 if results.isEmpty { try await Task.sleep(nanoseconds: 350_000_000) }
-                let url = try next ?? query.url()
-                let (data, response) = try await HFClient().fetch(url)
-                let page = try JSONDecoder().decode([HFTrendingModel].self, from: data)
+                let urls = next.isEmpty ? try query.urls() : next
+                var pages = [[HFTrendingModel]]()
+                var links = [URL]()
+                for url in urls {
+                    try Task.checkCancellation()
+                    let (data, response) = try await HFClient().fetch(url)
+                    pages.append(try JSONDecoder().decode([HFTrendingModel].self, from: data))
+                    if let link = HFClient.nextURL(response.value(forHTTPHeaderField: "Link"), relativeTo: url),
+                       link != url, link.path == "/api/models", HFClient.allowed(link) { links.append(link) }
+                }
                 try Task.checkCancellation()
                 var seen = Set(results.map(\.id))
-                results += page.filter { seen.insert($0.id).inserted }
-                let link = HFClient.nextURL(response.value(forHTTPHeaderField: "Link"), relativeTo: url)
-                next = link != url && link?.path == "/api/models" ? link : nil
+                var batch = [HFTrendingModel]()
+                for i in 0..<(pages.map(\.count).max() ?? 0) {
+                    for page in pages where page.indices.contains(i) {
+                        if seen.insert(page[i].id).inserted { batch.append(page[i]) }
+                    }
+                }
+                results += batch
+                next = links
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
     }
@@ -853,7 +894,7 @@ private struct RadarNavigation: View {
                         Text(item.rawValue).font(.system(size: 12, weight: .semibold))
                     }
                     .foregroundStyle(selected ? Color.mint : Color(white: 0.66))
-                    .frame(maxWidth: .infinity, minHeight: 62)
+                    .frame(maxWidth: .infinity, minHeight: 54)
                     .background {
                         if selected {
                             LinearGradient(colors: [.mint.opacity(0.10), .clear], startPoint: .top, endPoint: .bottom)
@@ -872,7 +913,100 @@ private struct RadarNavigation: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .background(Color(white: 0.055).ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Divider() }
+    }
+}
+
+private struct HFEditor: View {
+    @State var draft: HFQuery
+    let sizeFirst: Bool
+    let apply: (HFQuery) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var term = ""
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                sizeControls
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Найти назначение", text: $term).autocorrectionDisabled()
+                    if !term.isEmpty { Button { term = "" } label: { Image(systemName: "xmark.circle.fill") } }
+                }.padding(10).background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10)).padding(.horizontal)
+                List {
+                    Section(draft.tasks.isEmpty ? "Любая задача · можно выбрать до 3" : "Выбрано " + String(draft.tasks.count) + " из 3") {
+                        ForEach(HFUse.allCases.filter { item in
+                            item != .any && (term.isEmpty || item.rawValue.localizedCaseInsensitiveContains(term) || item.tag?.localizedCaseInsensitiveContains(term) == true)
+                        }, id: \.self) { item in
+                            let on = draft.tasks.contains(item)
+                            Button {
+                                if on { draft.tasks.remove(item) } else { draft.tasks.insert(item) }
+                            } label: {
+                                HStack {
+                                    Text(item.rawValue)
+                                    Spacer()
+                                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(on ? Color.mint : Color.secondary)
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain).disabled(!on && draft.tasks.count >= 3)
+                        }
+                    }
+                }.listStyle(.plain).scrollDismissesKeyboard(.immediately)
+                Button { apply(draft); dismiss() } label: {
+                    Text("Применить").font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+                }.buttonStyle(.borderedProminent).tint(.mint).foregroundStyle(.black).padding(.horizontal)
+            }
+            .navigationTitle(sizeFirst ? "Размер модели" : "Фильтры моделей").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Сбросить") { draft.tasks = []; draft.scale = .any; term = "" } }
+            }
+        }
+    }
+    private var sizeControls: some View {
+        VStack(spacing: 2) {
+            HStack {
+                Text("Параметры").font(.subheadline)
+                Spacer()
+                Text(draft.scale == .any ? "Без ограничений" : draft.scale.label).monospacedDigit().foregroundStyle(.mint)
+            }
+            HFRange(value: $draft.scale)
+            HStack(spacing: 6) {
+                ForEach([HFScale.any, .tiny, HFScale(high: 13), HFScale(low: 13, high: 22), HFScale(low: 26)], id: \.self) { preset in
+                    Button(preset == .any ? "Любой" : preset.label) { draft.scale = preset }
+                        .buttonStyle(.bordered).controlSize(.small).font(.caption).lineLimit(1).minimumScaleFactor(0.7)
+                        .tint(draft.scale == preset ? Color.mint : Color.gray)
+                }
+            }
+        }.padding(.horizontal).padding(.vertical, 10)
+    }
+}
+private struct HFRange: View {
+    @Binding var value: HFScale
+    @State private var lower: Bool?
+    var body: some View {
+        GeometryReader { geo in
+            let width = max(1, geo.size.width - 30)
+            let step = width / CGFloat(HFScale.last)
+            let left = 15 + step * CGFloat(value.low)
+            let right = 15 + step * CGFloat(value.high)
+            ZStack(alignment: .leading) {
+                Capsule().fill(.gray.opacity(0.4)).frame(width: width, height: 5).offset(x: 15)
+                Capsule().fill(Color.mint).frame(width: right-left, height: 5).offset(x: left)
+                ForEach([true,false], id: \.self) { low in
+                    Circle().fill(.white).overlay(Circle().stroke(Color.mint, lineWidth: 2))
+                        .frame(width: 26, height: 26).offset(x: (low ? left : right) - 13)
+                        .accessibilityLabel(low ? "Минимум" : "Максимум")
+                        .accessibilityValue(HFScale.stops[low ? value.low : value.high])
+                        .accessibilityAdjustableAction { direction in
+                            value.move(lower: low, to: (low ? value.low : value.high) + (direction == .increment ? 1 : -1))
+                        }
+                }
+            }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                let low = lower ?? (drag.startLocation.x < (left+right)/2)
+                lower = low
+                value.move(lower: low, to: Int(((drag.location.x - 15) / step).rounded()))
+            }.onEnded { _ in lower = nil })
+        }.frame(height: 44)
     }
 }

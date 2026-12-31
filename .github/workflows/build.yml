@@ -1,4 +1,4 @@
-name: Agent Radar IPA A4.3.4
+name: Agent Radar IPA A4.3.5
 on:
   push:
     branches: [main]
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -17,7 +17,7 @@ jobs:
       - run: bash build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: AgentRadar-A4.3.4
+          name: AgentRadar-A4.3.5
           path: |
             AgentRadar.ipa
             AgentRadar.ipa.sha256
@@ -38,7 +38,7 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=[x for a in json.load(sys.stdin)["devices"].values() for x in a if x["name"].startswith("iPhone")]; print(next((x["udid"] for x in d if x["name"]=="iPhone 16 Pro"),d[0]["udid"]))')
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=[x for a in reversed(list(json.load(sys.stdin)["devices"].values())) for x in a if x["name"].startswith("iPhone")]; print(next((x["udid"] for x in d if x["name"]=="iPhone 16 Pro"),d[0]["udid"]))')
           xcrun simctl boot "$device" || true
           xcodebuild -project AgentRadar.xcodeproj -scheme AgentRadar -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath sim-build CODE_SIGNING_ALLOWED=NO build
           xcrun simctl bootstatus "$device" -b
@@ -46,12 +46,15 @@ jobs:
           xcrun simctl launch "$device" com.braintimebox.agentradar
           sleep 3
           xcrun simctl io "$device" screenshot radar-preview.png
-          xcrun simctl launch --terminate-running-process "$device" com.braintimebox.agentradar -models
+          xcrun simctl launch --terminate-running-process "$device" com.braintimebox.agentradar -models -seedModels
           sleep 3
           xcrun simctl io "$device" screenshot radar-models.png
           xcrun simctl launch --terminate-running-process "$device" com.braintimebox.agentradar -localAI -testSearch
           sleep 7
           xcrun simctl io "$device" screenshot radar-local.png
+          xcrun simctl launch --terminate-running-process "$device" com.braintimebox.agentradar -localAI -testSearch -filters
+          sleep 4
+          xcrun simctl io "$device" screenshot radar-filters.png
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('radar-preview.png') != '' }}
         with:

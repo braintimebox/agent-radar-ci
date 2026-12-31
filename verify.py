@@ -47,10 +47,14 @@ assert len(list(pathlib.Path('App/Assets.xcassets').glob('brand-*.imageset/mark.
 print('A4.3.2 layout and transparent brand asset gates OK')
 import re
 marks=pathlib.Path('App/BrandMark.swift').read_text()
-names={r['name'].lower() for r in rows}|{'openbot','openhuman','nubobot'}
+names={r['name'].lower() for r in rows}|{'openbot','openhuman'}
 mapped=re.findall(r'^        "([^"]+)": ',marks,re.M)
 assert set(mapped)==names|{'hugging face'} and len(set(mapped))==len(mapped)
 for asset in re.findall(r'^        "[^"]+": "([^"]+)",',marks,re.M):
     assert pathlib.Path('App/Assets.xcassets/brand-'+asset+'.imageset/mark.png').is_file()
 assert '.id(benchmark.rawValue + String(metric))' in source and '@AppStorage("personalMetric.v1")' in source
 print('All',len(names),'catalog items mapped')
+
+assert '.safeAreaInset(edge: .bottom' not in source
+assert 'min(14, area.safeAreaInsets.bottom)' in source
+assert 'prefs.removeLegacySeed()' in source
