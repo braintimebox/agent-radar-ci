@@ -1,4 +1,4 @@
-name: Agent Radar IPA A4.3
+name: Agent Radar IPA A4.3.1
 on:
   push:
     branches: [main]
@@ -17,9 +17,27 @@ jobs:
       - run: bash build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: AgentRadar-A4.3
+          name: AgentRadar-A4.3.1
           path: |
             AgentRadar.ipa
             AgentRadar.ipa.sha256
           retention-days: 1
           if-no-files-found: error
+      - name: Simulator visual smoke test
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=[x for a in json.load(sys.stdin)["devices"].values() for x in a if x["name"].startswith("iPhone")]; print(next((x["udid"] for x in d if x["name"]=="iPhone 16 Pro"),d[0]["udid"]))')
+          xcrun simctl boot "$device" || true
+          xcodebuild -project AgentRadar.xcodeproj -scheme AgentRadar -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath sim-build CODE_SIGNING_ALLOWED=NO build
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" sim-build/Build/Products/Release-iphonesimulator/AgentRadar.app
+          xcrun simctl launch "$device" com.braintimebox.agentradar
+          sleep 3
+          xcrun simctl io "$device" screenshot radar-preview.png
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('radar-preview.png') != '' }}
+        with:
+          name: radar-preview
+          path: radar-preview.png
+          retention-days: 1

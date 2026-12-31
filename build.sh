@@ -11,6 +11,9 @@ xcodebuild -project AgentRadar.xcodeproj -scheme AgentRadar -configuration Relea
 app=build/Build/Products/Release-iphoneos/AgentRadar.app
 test -x "$app/AgentRadar"
 test -s "$app/catalog.json"
+test -s "$app/Assets.car"
+test -s "$app/AppIcon60x60@2x.png"
+/usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' "$app/Info.plist" | grep -Fx AppIcon
 out=$(mktemp -d)
 mkdir "$out/Payload"
 ditto "$app" "$out/Payload/AgentRadar.app"

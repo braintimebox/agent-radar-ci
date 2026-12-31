@@ -124,24 +124,16 @@ enum RadarSheet: Identifiable {
         TabView(selection: $tab) {
             ForEach(RadarTab.allCases) { t in
                 NavigationStack {
-                    Group {
+                    VStack(spacing: 0) {
+                        header(t)
                         switch t {
                         case .agents: rating(models: false)
                         case .models: rating(models: true)
                         case .watchlist: watchlist
                         }
                     }
-                    .navigationTitle(t.rawValue)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button { sheet = .settings } label: { Image(systemName: "gearshape") }.accessibilityLabel("Настройки")
-                        }
-                        ToolbarItemGroup(placement: .topBarTrailing) {
-                            Button { sheet = .search } label: { Image(systemName: "magnifyingglass") }.accessibilityLabel("Поиск")
-                            Button { sheet = t == .watchlist ? .group : .add(t == .models ? .model : .agent) } label: { Image(systemName: "plus") }.accessibilityLabel("Добавить")
-                        }
-                    }
+                    .background(Color.black)
+                    .toolbar(.hidden, for: .navigationBar)
                 }
                 .tabItem { Label(t.rawValue, systemImage: t.icon) }.tag(t)
             }
@@ -162,48 +154,85 @@ enum RadarSheet: Identifiable {
         .task { await store.refresh() }
         .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await store.refresh() } } }
     }
+    private func header(_ t: RadarTab) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "scope").font(.title2.weight(.semibold)).foregroundStyle(.mint)
+            Text("Agent Radar").font(.title2.bold()).lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            Button { sheet = .settings } label: { Image(systemName: "gearshape").frame(width: 38, height: 44) }.accessibilityLabel("Настройки")
+            Button { sheet = .search } label: { Image(systemName: "magnifyingglass").frame(width: 38, height: 44) }.accessibilityLabel("Поиск")
+            Button { sheet = t == .watchlist ? .group : .add(t == .models ? .model : .agent) } label: { Image(systemName: "plus").frame(width: 38, height: 44) }.accessibilityLabel(t == .watchlist ? "Новый список" : "Добавить")
+        }.font(.title3).foregroundStyle(.white).buttonStyle(.plain).padding(.horizontal, 16).padding(.bottom, 4)
+    }
     private func rating(models: Bool) -> some View {
         let benchmark = models ? Benchmark.models : store.prefs.benchmark
         let rows = models ? store.models : store.agents
-        return VStack(spacing: 0) {
-            if !models {
-                HStack {
-                    Toggle("Personal", isOn: Binding(get: { store.prefs.personal }, set: { store.updateFilters(personal: $0) }))
-                    Spacer(minLength: 18)
-                    Toggle("Coding", isOn: Binding(get: { store.prefs.coding }, set: { store.updateFilters(coding: $0) }))
-                }.font(.subheadline).padding(.horizontal).padding(.vertical, 8)
-            }
-            HStack {
-                if models { Text(benchmark.rawValue).font(.subheadline.bold()) }
-                else {
+        let active = models || store.prefs.personal || store.prefs.coding
+        return VStack(spacing: 8) {
+            HStack(alignment: .center) {
+                if models {
+                    benchmarkLabel("Models", benchmark: benchmark, selectable: false)
+                } else {
                     Menu {
-                        if store.prefs.personal { Button(Benchmark.personal.rawValue) { store.prefs.benchmark = .personal; store.save() } }
-                        if store.prefs.coding { Button(Benchmark.coding.rawValue) { store.prefs.benchmark = .coding; store.save() } }
-                    } label: { Label(benchmark.rawValue, systemImage: "chevron.down").font(.subheadline.bold()) }
-                    .disabled(!store.prefs.personal && !store.prefs.coding)
+                        if store.prefs.personal { benchmarkChoice(.personal) }
+                        if store.prefs.coding { benchmarkChoice(.coding) }
+                        Button { sheet = .settings } label: { Label("Настроить Eval", systemImage: "slider.horizontal.3") }
+                    } label: {
+                        benchmarkLabel(active ? (benchmark == .personal ? "Personal Agents" : "Coding Agents") : "Нет активных Eval", benchmark: benchmark, selectable: true)
+                    }
+                    .tint(.white)
+                    .accessibilityLabel("Выбрать Eval")
                 }
                 Spacer()
-                Link("Eval ↗", destination: benchmark.url).font(.subheadline)
-            }.padding(.horizontal).padding(.vertical, 8)
-            HStack {
-                Text("Снимок · " + benchmark.snapshot)
-                Spacer()
-                if !store.catalogLoaded { Text("Нет каталога").foregroundStyle(.orange) }
-            }.font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+                if active { Link("Eval ↗", destination: benchmark.url).font(.subheadline.weight(.semibold)) }
+            }.padding(.bottom, 4)
+            if !store.catalogLoaded { Text("Нет каталога").font(.caption).foregroundStyle(.orange) }
             if rows.isEmpty {
-                ContentUnavailableView("Нет результатов", systemImage: "line.3.horizontal.decrease.circle", description: Text("Включи нужную категорию или верни скрытые объекты."))
+                ContentUnavailableView {
+                    Label("Нет результатов", systemImage: "line.3.horizontal.decrease.circle")
+                } actions: {
+                    Button("Настроить Eval") { sheet = .settings }
+                }
             } else {
-                List {
-                    ForEach([true, false], id: \.self) { pinned in
-                        let sectionRows = rows.filter { store.prefs.pins.contains($0.id) == pinned }
-                        if !sectionRows.isEmpty {
-                            Section(pinned ? "Избранное" : "Остальные") {
-                                ForEach(sectionRows) { product in row(product, benchmark: benchmark) }
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach([true, false], id: \.self) { pinned in
+                            let sectionRows = rows.filter { store.prefs.pins.contains($0.id) == pinned }
+                            if !sectionRows.isEmpty {
+                                HStack {
+                                    Text(pinned ? "★  Избранное" : "Остальные")
+                                        .foregroundStyle(pinned ? Color.yellow : Color.secondary)
+                                    Spacer()
+                                    Text(String(sectionRows.count)).foregroundStyle(.secondary)
+                                }.font(.caption.weight(.medium)).padding(.vertical, 8)
+                                ForEach(sectionRows) { product in
+                                    row(product, benchmark: benchmark)
+                                        .padding(.vertical, 6)
+                                    Divider()
+                                }
                             }
                         }
                     }
-                }.listStyle(.plain)
+                }
             }
+        }.padding(.horizontal, 16).background(Color.black)
+    }
+    private func benchmarkLabel(_ title: String, benchmark: Benchmark, selectable: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 5) {
+                Text(title).font(.title3.bold())
+                if selectable { Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.mint) }
+            }.foregroundStyle(.primary)
+            Text(benchmark.rawValue + " · " + benchmark.snapshot).font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func benchmarkChoice(_ benchmark: Benchmark) -> some View {
+        Button {
+            store.prefs.benchmark = benchmark
+            store.save()
+        } label: {
+            if store.prefs.benchmark == benchmark { Label(benchmark.rawValue, systemImage: "checkmark") }
+            else { Text(benchmark.rawValue) }
         }
     }
     private func row(_ product: Product, benchmark: Benchmark) -> some View {
@@ -231,40 +260,26 @@ enum RadarSheet: Identifiable {
     }
     private var watchlist: some View {
         List {
-            Section("Избранное") {
-                ForEach(store.products.filter { store.prefs.pins.contains($0.id) }) { p in
-                    Button { sheet = .detail(p.id) } label: { Label(p.name, systemImage: p.kind == .model ? "cpu" : "star") }
+            Section("Watchlist") {
+                NavigationLink {
+                    List {
+                        ForEach(store.products.filter { store.prefs.pins.contains($0.id) }) { p in
+                            Button { sheet = .detail(p.id) } label: { Label(p.name, systemImage: p.kind == .model ? "cpu" : "star") }
+                        }
+                        ForEach(store.prefs.hfBookmarks.values.sorted { $0.repo < $1.repo }) { entry in hfRow(entry) }
+                    }.navigationTitle("Избранное").toolbar(.visible, for: .navigationBar)
+                } label: {
+                    HStack { Label("Избранное", systemImage: "star.fill"); Spacer(); Text(String(store.prefs.pins.count + store.prefs.hfBookmarks.count)).foregroundStyle(.secondary) }
                 }
-                ForEach(store.prefs.hfBookmarks.values.sorted { $0.repo < $1.repo }) { entry in hfRow(entry) }
-            }
-            Section("Hugging Face") {
-                HStack {
-                    if store.syncing { ProgressView() }
-                    Text(store.prefs.hfUsername.isEmpty ? "Подключить профиль" : "@" + store.prefs.hfUsername)
-                    Spacer()
-                    Button("Профиль") { sheet = .connect }.buttonStyle(.borderless)
-                    Button { Task { await store.refresh(force: true) } } label: { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(.borderless).disabled(store.syncing || store.prefs.hfUsername.isEmpty).accessibilityLabel("Обновить Hugging Face")
-                }
-                if let message = store.message { Text(message).font(.caption).foregroundStyle(.orange) }
-                if let snapshot = store.snapshot {
-                    Text("Обновлено: " + snapshot.fetchedAt.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
-                    ForEach(["model", "space", "dataset"], id: \.self) { type in
-                        let entries = snapshot.likes.filter { $0.type == type }
-                        NavigationLink { List(entries) { hfRow($0) }.navigationTitle(type.capitalized + "s") } label: {
-                            HStack { Text(type == "model" ? "Models" : type == "space" ? "Spaces" : "Datasets"); Spacer(); Text(String(entries.count)).foregroundStyle(.secondary) }
+                if store.prefs.hfUsername.isEmpty {
+                    Button { sheet = .connect } label: { Label("Подключить Hugging Face", systemImage: "link") }
+                } else {
+                    NavigationLink { hfLibrary } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("Hugging Face", systemImage: "square.stack")
+                            Text("@" + store.prefs.hfUsername).font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    NavigationLink {
-                        List(snapshot.collections) { collection in
-                            NavigationLink {
-                                List {
-                                    if let url = HFEntry(type: "collection", repo: collection.slug).url { Link("Открыть на HF", destination: url) }
-                                    ForEach(collection.uniqueEntries) { hfRow($0) }
-                                }.navigationTitle(collection.title)
-                            } label: { Text(collection.title) }
-                        }.navigationTitle("Collections")
-                    } label: { HStack { Text("Collections"); Spacer(); Text(String(snapshot.collections.count)).foregroundStyle(.secondary) } }
                 }
             }
             Section("Мои списки") {
@@ -275,17 +290,59 @@ enum RadarSheet: Identifiable {
                                 Button(p.name) { sheet = .detail(p.id) }
                             }
                             ForEach(groupHF(group)) { entry in hfRow(entry) }
-                        }.navigationTitle(group.name)
-                    } label: { Label(group.name, systemImage: "folder") }
+                        }.navigationTitle(group.name).toolbar(.visible, for: .navigationBar)
+                    } label: {
+                        HStack { Label(group.name, systemImage: "folder"); Spacer(); Text(String(group.members.count)).foregroundStyle(.secondary) }
+                    }
                 }
-                Button { sheet = .group } label: { Label("Создать список", systemImage: "folder.badge.plus") }
+                Button { sheet = .group } label: { Label("Создать список", systemImage: "plus.circle") }
             }
-            Section("Memory") {
-                ForEach(store.products.filter { $0.kind == .memory && !store.prefs.hidden.contains($0.id) }) { p in
-                    Button(p.name) { sheet = .detail(p.id) }
+            Section {
+                NavigationLink {
+                    List(store.products.filter { $0.kind == .memory && !store.prefs.hidden.contains($0.id) }) { p in
+                        Button(p.name) { sheet = .detail(p.id) }
+                    }.navigationTitle("Memory").toolbar(.visible, for: .navigationBar)
+                } label: { Label("Memory", systemImage: "memorychip") }
+            }
+        }.listStyle(.insetGrouped).scrollContentBackground(.hidden).refreshable { await store.refresh(force: true) }
+    }
+    private var hfLibrary: some View {
+        List {
+            Section {
+                HStack {
+                    Text("@" + store.prefs.hfUsername)
+                    Spacer()
+                    if store.syncing { ProgressView() }
+                    Button("Профиль") { sheet = .connect }.buttonStyle(.borderless)
+                    Button { Task { await store.refresh(force: true) } } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.borderless).disabled(store.syncing).accessibilityLabel("Обновить Hugging Face")
+                }
+                if let message = store.message { Text(message).font(.caption).foregroundStyle(.orange) }
+                if let snapshot = store.snapshot {
+                    Text("Обновлено: " + snapshot.fetchedAt.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
                 }
             }
-        }.refreshable { await store.refresh(force: true) }
+            if let snapshot = store.snapshot {
+                Section("Избранное на Hugging Face") {
+                    ForEach(["model", "space", "dataset"], id: \.self) { type in
+                        let entries = snapshot.likes.filter { $0.type == type }
+                        NavigationLink { List(entries) { hfRow($0) }.navigationTitle(type.capitalized + "s").toolbar(.visible, for: .navigationBar) } label: {
+                            HStack { Text(type == "model" ? "Models" : type == "space" ? "Spaces" : "Datasets"); Spacer(); Text(String(entries.count)).foregroundStyle(.secondary) }
+                        }
+                    }
+                    NavigationLink {
+                        List(snapshot.collections) { collection in
+                            NavigationLink {
+                                List {
+                                    if let url = HFEntry(type: "collection", repo: collection.slug).url { Link("Открыть на HF", destination: url) }
+                                    ForEach(collection.uniqueEntries) { hfRow($0) }
+                                }.navigationTitle(collection.title).toolbar(.visible, for: .navigationBar)
+                            } label: { Text(collection.title) }
+                        }.navigationTitle("Collections").toolbar(.visible, for: .navigationBar)
+                    } label: { HStack { Text("Collections"); Spacer(); Text(String(snapshot.collections.count)).foregroundStyle(.secondary) } }
+                }
+            }
+        }.navigationTitle("Hugging Face").toolbar(.visible, for: .navigationBar).refreshable { await store.refresh(force: true) }
     }
     private func groupHF(_ group: WatchGroup) -> [HFEntry] {
         var index = store.prefs.hfGroupEntries

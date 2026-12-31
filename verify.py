@@ -26,3 +26,13 @@ assert 'case .rateLimit' in source and '6 * 3600' in source
 assert 'Authorization' not in hf and 'POST' not in hf
 assert 'Link("Источник Eval ↗", destination: result.benchmark.url)' in source
 print("A4.3 source gates OK")
+
+# Visual regression gates: branded header, a single compact benchmark control and real icon assets.
+assert 'Text("Agent Radar")' in source
+rating = source[source.index('private func rating('):source.index('private func row(')]
+assert 'Toggle(' not in rating and 'Menu {' in rating and 'ScrollView {' in rating
+assert 'private var hfLibrary' in source and 'private var watchlist' in source
+icon=pathlib.Path('App/Assets.xcassets/AppIcon.appiconset')
+for filename in ('Icon120.png','Icon180.png','Icon1024.png'):
+    assert (icon/filename).read_bytes()[:8] == b'\x89PNG\r\n\x1a\n'
+print('A4.3.1 visual resource gates OK')
