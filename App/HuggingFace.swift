@@ -56,9 +56,16 @@ struct HFTrendingModel: Codable, Identifiable {
     let likes: Int?
     let downloads: Int?
     let pipeline_tag: String?
+    struct Counts: Codable { let total: Int? }
+    var safetensors: Counts? = nil
+    var sizeLabel: String? {
+        guard let n = safetensors?.total, n > 0 else { return nil }
+        let unit = n >= 1_000_000_000 ? 1_000_000_000.0 : 1_000_000.0
+        return (Double(n) / unit).formatted(.number.precision(.fractionLength(0...2))) + (unit > 1_000_000 ? "B" : "M")
+    }
     var entry: HFEntry { HFEntry(type: "model", repo: id) }
     var summary: String {
-        [pipeline_tag, likes.map { "♥ " + String($0) }].compactMap { $0 }.joined(separator: " · ")
+        [sizeLabel, pipeline_tag, likes.map { "♥ " + String($0) }].compactMap { $0 }.joined(separator: " · ")
     }
 }
 struct HFHotSnapshot: Codable {
@@ -158,5 +165,63 @@ struct HFClient {
         }
         let (data, _) = try await fetch(endpoint(type + "/" + entry.repo))
         return try JSONDecoder().decode(HFMetadata.self, from: data)
+    }
+}
+
+enum HFUse: String, CaseIterable {
+    case any = "Назначение", text = "Текст", vision = "Зрение и текст", image = "Генерация изображений", edit = "Обработка изображений", video = "Видео", speech = "Распознавание речи", voice = "Синтез речи", audio = "Генерация аудио", embedding = "Эмбеддинги", similarity = "Сходство текстов", translation = "Перевод", classify = "Классификация текста", detection = "Поиск объектов"
+    var tag: String? {
+        switch self {
+        case .any: return nil
+        case .text: return "text-generation"
+        case .vision: return "image-text-to-text"
+        case .image: return "text-to-image"
+        case .edit: return "image-to-image"
+        case .video: return "text-to-video"
+        case .speech: return "automatic-speech-recognition"
+        case .voice: return "text-to-speech"
+        case .audio: return "text-to-audio"
+        case .embedding: return "feature-extraction"
+        case .similarity: return "sentence-similarity"
+        case .translation: return "translation"
+        case .classify: return "text-classification"
+        case .detection: return "object-detection"
+        }
+    }
+}
+enum HFScale: String, CaseIterable {
+    case any = "Размер", tiny = "До 1B", small = "1–3B", medium = "3–8B", large = "8–14B", xl = "14–32B", huge = "32–70B", giant = "От 70B"
+    var bounds: String? {
+        switch self {
+        case .any: return nil
+        case .tiny: return "max:1B"
+        case .small: return "min:1B,max:3B"
+        case .medium: return "min:3B,max:8B"
+        case .large: return "min:8B,max:14B"
+        case .xl: return "min:14B,max:32B"
+        case .huge: return "min:32B,max:70B"
+        case .giant: return "min:70B"
+        }
+    }
+}
+struct HFQuery: Equatable {
+    var name = ""
+    var use = HFUse.any
+    var scale = HFScale.any
+    var term: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var active: Bool { !term.isEmpty || use != .any || scale != .any }
+    func url() throws -> URL {
+        var items = [URLQueryItem(name: "limit", value: "30")]
+        if !term.isEmpty { items.append(.init(name: "search", value: term)) }
+        else { items.append(.init(name: "sort", value: "trendingScore")) }
+        if let tag = use.tag { items.append(.init(name: "pipeline_tag", value: tag)) }
+        if let range = scale.bounds { items.append(.init(name: "num_parameters", value: range)) }
+        for field in ["pipeline_tag", "safetensors", "likes"] {
+            items.append(.init(name: "expand", value: field))
+        }
+        var c = URLComponents(url: try HFClient().endpoint("models", query: items), resolvingAgainstBaseURL: false)!
+        c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let url = c.url else { throw HFError.invalidURL }
+        return url
     }
 }

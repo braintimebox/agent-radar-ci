@@ -390,8 +390,25 @@ enum RadarSheet: Identifiable {
             }
         }.navigationTitle("Мои списки").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
     }
+    @State private var searchRevision = 0
+    #if targetEnvironment(simulator)
+    @State private var query = ProcessInfo.processInfo.arguments.contains("-testSearch") ? HFQuery(name: "Qwen", use: .text, scale: .medium) : HFQuery()
+    #else
+    @State private var query = HFQuery()
+    #endif
     private var hfLibrary: some View {
+        VStack(spacing: 0) {
+            HFControls(query: $query)
+            hfFeed
+        }
+    }
+    private var hfFeed: some View {
         List {
+            if query.active {
+                HFMatches(query: query) { model in
+                    hfRow(model.entry, subtitle: model.summary)
+                }.id(query.name + "|" + query.use.rawValue + "|" + query.scale.rawValue + String(searchRevision))
+            } else {
             Section("Hot") {
                 ForEach(store.hot?.models ?? []) { model in
                     hfRow(model.entry, subtitle: model.summary)
@@ -421,9 +438,14 @@ enum RadarSheet: Identifiable {
                 ForEach(datasets) { hfRow($0) }
                 if datasets.isEmpty { Text("Нет сохранённых датасетов").font(.caption).foregroundStyle(.secondary) }
             }
+            }
         }.listStyle(.plain).scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.immediately)
         .task { await store.refreshHot(); await store.refresh() }
-        .refreshable { await store.refreshHot(force: true); await store.refresh(force: true) }
+        .refreshable {
+            if query.active { searchRevision += 1 }
+            else { await store.refreshHot(force: true); await store.refresh(force: true) }
+        }
     }
     private func groupHF(_ group: WatchGroup) -> [HFEntry] {
         var index = store.prefs.hfGroupEntries
@@ -647,5 +669,88 @@ struct HFDetailView: View {
                     meta = result
                 } catch { self.error = error.localizedDescription }
             }
+    }
+}
+
+private struct HFControls: View {
+    @Binding var query: HFQuery
+    @FocusState private var focused: Bool
+    var body: some View {
+        VStack(spacing: 2) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Название модели или автор", text: $query.name)
+                    .focused($focused).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .submitLabel(.search).onSubmit { focused = false }
+                if !query.name.isEmpty {
+                    Button { query.name = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.accessibilityLabel("Очистить название")
+                }
+            }.padding(.horizontal, 12).frame(minHeight: 40).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            HStack(spacing: 14) {
+                Menu {
+                    Picker("Назначение", selection: $query.use) {
+                        ForEach(HFUse.allCases, id: \.self) { item in
+                            Text(item == .any ? "Все задачи" : item.rawValue).tag(item)
+                        }
+                    }
+                } label: { filterTitle(query.use.rawValue, query.use != .any) }
+                Menu {
+                    Picker("Число параметров", selection: $query.scale) {
+                        ForEach(HFScale.allCases, id: \.self) { item in
+                            Text(item == .any ? "Любой размер" : item.rawValue).tag(item)
+                        }
+                    }
+                    Text("1B = 1 млрд параметров")
+                } label: { filterTitle(query.scale.rawValue, query.scale != .any) }
+                Spacer(minLength: 0)
+                if query.active {
+                    Button("Сбросить") { query = HFQuery(); focused = false }.fixedSize()
+                }
+            }.font(.subheadline).frame(minHeight: 42)
+        }.padding(.horizontal, 16)
+    }
+    private func filterTitle(_ title: String, _ active: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text(title).lineLimit(1).minimumScaleFactor(0.8)
+            Image(systemName: "chevron.down").font(.caption2.bold())
+        }.foregroundStyle(active ? Color.mint : Color.primary)
+    }
+}
+private struct HFMatches<Row: View>: View {
+    let query: HFQuery
+    let row: (HFTrendingModel) -> Row
+    @State private var results: [HFTrendingModel] = []
+    @State private var next: URL?
+    @State private var error: String?
+    @State private var busy = true
+    @State private var revision = 0
+    var body: some View {
+        Section("Модели") {
+            ForEach(results) { model in row(model) }
+            if busy { ProgressView().frame(maxWidth: .infinity) }
+            else if let error {
+                Text(error).font(.caption).foregroundStyle(.secondary)
+                Button("Повторить") { revision += 1 }
+            } else if results.isEmpty {
+                Text("Моделей не найдено. Измени название или фильтры.").foregroundStyle(.secondary)
+            } else if next != nil {
+                Button("Показать ещё") { revision += 1 }
+            }
+        }.task(id: revision) {
+            busy = true
+            error = nil
+            defer { busy = false }
+            do {
+                if results.isEmpty { try await Task.sleep(nanoseconds: 350_000_000) }
+                let url = try next ?? query.url()
+                let (data, response) = try await HFClient().fetch(url)
+                let page = try JSONDecoder().decode([HFTrendingModel].self, from: data)
+                try Task.checkCancellation()
+                var seen = Set(results.map(\.id))
+                results += page.filter { seen.insert($0.id).inserted }
+                let link = HFClient.nextURL(response.value(forHTTPHeaderField: "Link"), relativeTo: url)
+                next = link != url && link?.path == "/api/models" ? link : nil
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
     }
 }

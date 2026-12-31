@@ -1,4 +1,4 @@
-name: Agent Radar IPA A4.3.3
+name: Agent Radar IPA A4.3.4
 on:
   push:
     branches: [main]
@@ -17,12 +17,23 @@ jobs:
       - run: bash build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: AgentRadar-A4.3.3
+          name: AgentRadar-A4.3.4
           path: |
             AgentRadar.ipa
             AgentRadar.ipa.sha256
           retention-days: 1
           if-no-files-found: error
+      - name: Live model query
+        continue-on-error: true
+        run: |
+          curl -fsSL --max-time 15 'https://huggingface.co/api/models?limit=30&search=Qwen&pipeline_tag=text-generation&num_parameters=min:3B,max:8B&expand=pipeline_tag&expand=safetensors&expand=likes' -o /tmp/results.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open('/tmp/results.json'))
+          print("LIVE_HF",len(r),[(x.get("id"),x.get("pipeline_tag"),x.get("safetensors",{}).get("total")) for x in r[:4]])
+          assert r and all("qwen" in x["id"].lower() and x["pipeline_tag"]=="text-generation" for x in r)
+          assert all(3e9<=x["safetensors"]["total"]<=8e9 for x in r if x.get("safetensors",{}).get("total"))
+          PY
       - name: Simulator visual smoke test
         continue-on-error: true
         run: |
@@ -38,7 +49,7 @@ jobs:
           xcrun simctl launch --terminate-running-process "$device" com.braintimebox.agentradar -checkMarks
           sleep 3
           xcrun simctl io "$device" screenshot radar-marks.png
-          xcrun simctl launch --terminate-running-process "$device" com.braintimebox.agentradar -localAI
+          xcrun simctl launch --terminate-running-process "$device" com.braintimebox.agentradar -localAI -testSearch
           sleep 7
           xcrun simctl io "$device" screenshot radar-local.png
       - uses: actions/upload-artifact@v4
