@@ -8,7 +8,7 @@ permissions:
 jobs:
   build:
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -38,7 +38,7 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=[x for a in reversed(list(json.load(sys.stdin)["devices"].values())) for x in a if x["name"].startswith("iPhone")]; print(next((x["udid"] for x in d if x["name"]=="iPhone 16 Pro"),d[0]["udid"]))')
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=[x for a in reversed(list(json.load(sys.stdin)["devices"].values())) for x in a if x["name"].startswith("iPhone") and "Duo" not in x["name"]]; print(next((x["udid"] for x in d if x["name"]=="iPhone 16 Pro"),next((x["udid"] for x in d if x["name"]=="iPhone 17 Pro"),d[0]["udid"])))')
           xcrun simctl boot "$device" || true
           xcodebuild -project AgentRadar.xcodeproj -scheme AgentRadar -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath sim-build CODE_SIGNING_ALLOWED=NO build
           xcrun simctl bootstatus "$device" -b
