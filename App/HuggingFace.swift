@@ -247,8 +247,9 @@ struct HFQuery: Hashable {
     func estimate(_ m:HFTrendingModel) -> Double? {
         guard let n = m.safetensors?.total, n > 0 else { return nil }
         let bits = ["Q2":2.0,"Q3":3,"Q4":4,"Q5":5,"Q6":6,"Q8":8,"FP16":16][quant] ?? 4
-        // Weight estimate + approximate runtime overhead. KV cache is architecture dependent.
-        return Double(n)*bits/8/1_000_000_000*1.15 + 0.8
+        // Weight estimate + runtime overhead + illustrative KV reserve. Real KV cache is architecture dependent.
+        let kvReserve = ["text-generation","image-text-to-text"].contains(m.pipeline_tag ?? "") ? Double(context)*0.06 : 0
+        return Double(n)*bits/8/1_000_000_000*1.15 + 0.8 + kvReserve
     }
     func includes(_ m:HFTrendingModel) -> Bool {
         guard fit else { return true }

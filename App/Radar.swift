@@ -450,7 +450,7 @@ enum RadarSheet: Identifiable {
             HStack {
                 Text(name).foregroundStyle(highlight)
                 Spacer()
-                Text(String(items.count)).foregroundStyle(.secondary)
+                Text(name == "Architecture" ? "100%" : String(items.count)).foregroundStyle(name == "Architecture" ? Color.mint : Color.secondary)
             }.font(.caption).padding(.vertical,10)
             ForEach(items) { p in
                 row(p, benchmark:benchmark, metric:metric).padding(.vertical,9)
@@ -774,7 +774,7 @@ struct ProductDetailView: View {
                         Link("Источник Eval ↗", destination: result.benchmark.url)
                     }
                 }
-                if product.evals.isEmpty && ArenaBoard.rank(product) == nil { Text("Нет подтверждённой оценки").foregroundStyle(.secondary) }
+                if product.evals.isEmpty && ArenaBoard.rank(product) == nil && AnalysisBoard.result(product) == nil { Text("Нет подтверждённой оценки").foregroundStyle(.secondary) }
                 Section {
                     Button(store.prefs.pins.contains(id) ? "Убрать из избранного" : "В избранное") { store.pin(product) }
                     ForEach(store.prefs.groups) { group in
@@ -1044,7 +1044,8 @@ private struct HFEditor: View {
                         Picker("Формат",selection:$draft.format) { ForEach(["All","GGUF","MLX","ONNX","Safetensors"],id:\.self) { Text($0) } }
                         Picker("Runtime (формат)",selection:$draft.runtime) { ForEach(["All","Ollama","llama.cpp","MLX","LM Studio","ONNX"],id:\.self) { Text($0) } }
                         Picker("Квантизация для оценки",selection:$draft.quant) { ForEach(["Q2","Q3","Q4","Q5","Q6","Q8","FP16"],id:\.self) { Text($0) } }
-                        Text("RAM — оценка весов и накладных расходов, без KV-cache. Runtime подбирает формат, а не гарантирует запуск. Для неизвестного размера RAM-фильтр исключает модель.").font(.caption)
+                        Picker("Контекст для оценки",selection:$draft.context) { ForEach([4,8,16,32,64,128],id:\.self) { Text(String($0)+"K").tag($0) } }
+                        Text("RAM — ориентир по весам, накладным расходам и условному резерву KV-cache (0.06 GB на 1K токенов). Реальный контекст и совместимость Runtime не подтверждаются. Неизвестный размер исключается RAM-фильтром.").font(.caption)
                     }
                     Section("Возможности и порядок") {
                         Toggle("Tool calling (тег HF)",isOn:$draft.toolCalling)
