@@ -54,11 +54,12 @@ import Observation
         prefs = DiskStore.load(Preferences.self, Self.prefsKey) ?? Preferences.migrate(UserDefaults.standard.data(forKey: "preferences.v1"))
         prefs.normalizeBenchmark()
         prefs.removeLegacySeed()
-        #if targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("-seedModels") {
-            for product in base where [1, 2, 30].contains(ArenaBoard.rank(product) ?? 0) { prefs.pins.insert(product.id) }
+        if !UserDefaults.standard.bool(forKey:"seedModels57") {
+            if !prefs.pins.contains(where: { $0.hasPrefix("model/") }) {
+                for n in ["Muse Ember 1.1","GPT-6.2 Sol","GPT-6.3 Astra · Max"] { prefs.pins.insert(Product.key(n,.model)) }
+            }
+            if (try? DiskStore.save(prefs, Self.prefsKey)) != nil { UserDefaults.standard.set(true,forKey:"seedModels57") }
         }
-        #endif
         let cached = DiskStore.load(HFSnapshot.self, Self.cacheKey)
         snapshot = cached?.username == prefs.hfUsername ? cached : nil
         hot = DiskStore.load(HFHotSnapshot.self, "hf-hot.v1.json")
@@ -160,7 +161,7 @@ enum RadarTab: String, CaseIterable, Identifiable {
     case agents = "Agents", models = "Models", localAI = "LocalAI"
     var id: String { rawValue }
     var icon: String {
-        switch self { case .agents: return "person.2"; case .models: return "cube"; case .localAI: return "cpu" }
+        switch self { case .agents: return "scope"; case .models: return "cpu"; case .localAI: return "externaldrive" }
     }
 }
 enum RadarSheet: Identifiable {
@@ -214,7 +215,7 @@ enum RadarSheet: Identifiable {
                 .clipped()
                 RadarNavigation(selection: $tab)
                     .padding(.bottom, min(14, area.safeAreaInsets.bottom))
-                    .background(Color(white: 0.055))
+                    .background(Color.black)
             }
             .ignoresSafeArea(.container, edges: .bottom)
         }
@@ -237,132 +238,93 @@ enum RadarSheet: Identifiable {
         .task { await store.refreshMonitor() }
         .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await store.refresh() } } }
     }
-    private func header(_ t: RadarTab) -> some View {
-        HStack {
-            if t == .localAI {
-                BrandMark(name: "Hugging Face", fallback: "globe", size: 28)
-                Text("LocalAI").bold()
-                Text("HF").font(.caption.bold()).foregroundStyle(.secondary)
-                Spacer()
-                NavigationLink { lists } label: { Image(systemName: "folder").frame(width: 44, height: 44) }.accessibilityLabel("Мои списки")
-                Button { sheet = .connect } label: { Image(systemName: "person.crop.circle").frame(width: 44, height: 44) }.accessibilityLabel("Профиль HF")
-            } else {
-                Image(systemName: "scope").foregroundStyle(.mint)
-                Text("Radar").bold().lineLimit(1)
-                Text("A" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "4.8")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                if t == .agents {
-                    Button { sheet = .favorites } label: { Image(systemName: "star").frame(width: 44, height: 44) }.accessibilityLabel("Всё избранное")
-                }
-                Button { sheet = .search } label: { Image(systemName: "magnifyingglass").frame(width: 44, height: 44) }.accessibilityLabel("Поиск")
-                Button { sheet = .add(t == .models ? .model : .agent) } label: { Image(systemName: "plus").frame(width: 44, height: 44) }.accessibilityLabel("Добавить")
-            }
-        }.font(.title2).tint(.white).padding(.top, 8).padding(.horizontal, 16)
-    }
+    @State private var agentTerm = ""
+    @State private var modelTerm = ""
+    @State private var localTab = "Models"
+    @State private var localOrder = "Hot"
+    @State private var filtersOpen = false
     @State private var allModels = false
+    private func header(_ t: RadarTab) -> some View {
+        let term = t == .agents ? $agentTerm : (t == .models ? $modelTerm : $query.name)
+        return VStack(spacing:8) {
+            HStack(spacing:0) {
+                Text("Radar").font(.system(size:29,weight:.heavy))
+                Text("A" + (Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "4.8.2")).font(.footnote.bold()).foregroundStyle(.secondary).padding(.leading,9)
+                Spacer()
+                Button { if t == .localAI { sheet = .connect } else { sheet = .add(t == .models ? .model : .agent) } } label: { Image(systemName:"plus").frame(width:42,height:44) }.accessibilityLabel("Добавить")
+                Button { if t == .localAI { filtersOpen = true } else { sheet = .settings } } label: { Image(systemName:"slider.horizontal.3").frame(width:34,height:44) }.accessibilityLabel("Настройки рейтинга")
+            }.font(.title3).tint(.white)
+            HStack {
+                TextField(t == .agents ? "Поиск агента" : t == .models ? "Поиск модели" : "Поиск Hugging Face",text:term).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search)
+                if !term.wrappedValue.isEmpty { Button { term.wrappedValue = "" } label: { Image(systemName:"xmark.circle.fill") } }
+            }.font(.subheadline).padding(.horizontal,14).frame(height:34).overlay(Capsule().stroke(Color.white.opacity(0.25)))
+        }.padding(.horizontal,18).padding(.top,5)
+    }
+    private func pills(_ options:[String],_ value:Binding<String>,small:Bool = false) -> some View {
+        HStack(spacing:3) {
+            ForEach(options,id: \.self) { option in
+                Button { value.wrappedValue = option } label: {
+                    Text(option).font(.system(size:small ? 15 : 16,weight:.bold)).lineLimit(1).minimumScaleFactor(0.75)
+                        .padding(.horizontal,small ? 13 : 17).frame(height:small ? 29 : 36)
+                        .foregroundStyle(value.wrappedValue == option ? Color.white : Color.gray)
+                        .background(value.wrappedValue == option ? Color(white:0.16) : Color.clear,in:Capsule())
+                }.buttonStyle(.plain)
+            }
+            Spacer(minLength:0)
+        }
+    }
     private var modelBoard: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Menu {
-                    Button("Обзор") { allModels = false }
-                    Button("Все модели") { allModels = true }
-                    Button("Настройки") { sheet = .settings }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(allModels ? "Все модели" : "Модели").font(.title3.bold()).foregroundStyle(.white)
-                        Image(systemName: "chevron.down").font(.caption.bold())
-                    }
-                }
-                Spacer()
-                Link("Eval ↗", destination: AnalysisBoard.source).font(.subheadline.weight(.semibold))
-            }
-            HStack {
-                Text("AA v5.1 · 18.12.26")
-                Spacer()
-                Button { sheet = .favorites } label: { Label("Избранное", systemImage: "star") }
-            }.font(.caption).foregroundStyle(.secondary)
-            Picker("Показатель",selection:$modelSort) {
-                ForEach(ModelSort.allCases,id:\.self) { Text($0.rawValue + ($0 == .price ? " ↑" : " ↓")).tag($0) }
-            }.pickerStyle(.segmented)
-            if allModels {
-                HStack { Spacer(); modelColumns }
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(AnalysisBoard.sorted(store.models.filter { minimumScore == 0 || (AnalysisBoard.result($0)?.score ?? -1) >= minimumScore },modelSort)) { p in
-                            modelLine(p, rank: nil).padding(.vertical, 4)
-                            Divider()
-                        }
-                    }
-                }
-            } else {
-                let groups = AnalysisBoard.sections(store.products, store.prefs, modelSort,minScore:minimumScore)
-                let shown = groups.favorites + groups.top
-                if shown.isEmpty {
-                    ContentUnavailableView("Все модели скрыты", systemImage: "eye.slash", description: Text("Вернуть модели можно в настройках."))
+        let groups = AnalysisBoard.sections(store.products,store.prefs,modelSort,minScore:minimumScore)
+        let all = AnalysisBoard.sorted(store.models.filter { (modelTerm.isEmpty || $0.name.localizedCaseInsensitiveContains(modelTerm)) && (minimumScore == 0 || (AnalysisBoard.result($0)?.score ?? -1) >= minimumScore) },modelSort)
+        return ScrollView {
+            LazyVStack(spacing:0) {
+                pills(ModelSort.allCases.map(\.rawValue),Binding(get:{modelSort.rawValue},set:{modelSort = ModelSort(rawValue:$0) ?? .price}))
+                HStack {
+                    Link("Artificial Analysis",destination:AnalysisBoard.source)
+                    Spacer()
+                    Text(modelSort == .price ? "Cost/Task ↑" : modelSort == .quality ? "Score ↓" : "Score/$ ↓")
+                }.font(.footnote.weight(.medium)).foregroundStyle(.secondary).tint(Color.secondary).padding(.top,12)
+                if allModels || !modelTerm.isEmpty {
+                    modelGroup(all,"Leaderboard")
+                    if all.isEmpty { Text("Нет результатов").padding() }
                 } else {
-                    GeometryReader { geo in
-                        let titles = (groups.favorites.isEmpty ? 0 : 1) + (groups.top.isEmpty ? 0 : 1)
-                        let rowHeight = min(58, max(1, (geo.size.height - CGFloat(titles * 23) - 6) / 10))
-                        VStack(spacing: 0) {
-                            modelGroup(groups.favorites, title: "Favorites", pinned: true, height: rowHeight)
-                            modelGroup(groups.top, title: "Leaderboard", pinned: false, height: rowHeight)
-                        }
-                    }
-                    if shown.contains(where: { $0.name == "Gemini Helium" }) {
-                        Text("¹ Предварительный результат").font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    modelGroup(groups.favorites,"Favorites")
+                    modelGroup(groups.top,"Leaderboard")
                 }
+                if modelTerm.isEmpty { Button(allModels ? "Свернуть" : "Все модели") { allModels.toggle() }.padding() }
             }
-        }.padding(.horizontal, 16)
+        }.scrollDismissesKeyboard(.immediately).padding(.horizontal,18)
     }
-    @ViewBuilder private func modelGroup(_ items: [Product], title: String, pinned: Bool, height: CGFloat) -> some View {
+    @ViewBuilder private func modelGroup(_ items:[Product],_ title:String) -> some View {
         if !items.isEmpty {
-            HStack {
-                Text(title).foregroundStyle(pinned ? Color.yellow : Color.secondary)
-                Spacer()
-                modelColumns
-            }.font(.caption).frame(height: 23)
+            Text(title).font(.footnote.weight(.medium)).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading).padding(.top,12)
             ForEach(items) { p in
-                modelLine(p, rank: nil)
-                    .frame(height: height)
-                    .overlay(alignment: .bottom) { Divider() }
+                Button { sheet = .detail(p.id) } label: {
+                    HStack(spacing:11) {
+                        radarIcon(p.name,small:true)
+                        VStack(alignment:.leading,spacing:2) {
+                            Text(p.name.replacingOccurrences(of:" · Max",with:"").replacingOccurrences(of:" · Medium",with:"")).font(.headline).lineLimit(1).minimumScaleFactor(0.72)
+                            Text(analysisSubtitle(p)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength:3)
+                        Text(analysisText(p)).font(.title3.bold()).monospacedDigit()
+                    }.frame(minHeight:68).contentShape(Rectangle())
+                }.buttonStyle(.plain).contextMenu { pinAction(p) }
+                Divider()
             }
         }
     }
-    private var modelColumns: some View {
-        HStack(spacing:4) {
-            Text("Score").frame(width:42,alignment:.trailing)
-            Text("Cost/Task").frame(width:68,alignment:.trailing)
-            if modelSort == .value { Text("Value").frame(width:45,alignment:.trailing) }
-        }.font(.caption2).foregroundStyle(.secondary).padding(.trailing,44)
+    private func pinAction(_ p:Product) -> some View {
+        Button(store.prefs.pins.contains(p.id) ? "Убрать из избранного" : "В избранное") { store.pin(p) }
     }
-    private func modelNumbers(_ p:Product) -> some View {
-        let r = AnalysisBoard.result(p)
-        return HStack(spacing:4) {
-            Text(r.map { String($0.score) } ?? "—").frame(width:42,alignment:.trailing).foregroundStyle(modelSort == .quality ? Color.mint : Color.primary)
-            Text(r?.cost.map { String(format:"$%.2f",$0) } ?? "—").frame(width:68,alignment:.trailing).foregroundStyle(modelSort == .price ? Color.mint : Color.primary)
-            if modelSort == .value { Text(analysisText(p)).frame(width:45,alignment:.trailing).foregroundStyle(.mint) }
-        }.font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-    }
-    private func modelLine(_ p: Product, rank: Int?) -> some View {
-        HStack(spacing: 0) {
-            Button { sheet = .detail(p.id) } label: {
-                HStack(spacing: 8) {
-                    BrandMark(name: p.name, fallback: "cpu", size: 31)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(p.name.replacingOccurrences(of: " · Max", with: "")).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.74)
-                        Text(AnalysisBoard.result(p)?.mode ?? p.info).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 3)
-                    modelNumbers(p)
-                }.frame(maxHeight: .infinity).contentShape(Rectangle())
-            }.buttonStyle(.plain)
-            Button { store.pin(p) } label: {
-                Image(systemName: store.prefs.pins.contains(p.id) ? "star.fill" : "star")
-                    .foregroundStyle(store.prefs.pins.contains(p.id) ? Color.yellow : Color.gray)
-                    .frame(width: 44, height: 44)
-            }.buttonStyle(.plain).accessibilityLabel("Избранное " + p.name)
-        }
+    private func radarIcon(_ name:String,small:Bool = false) -> some View {
+        let icons:[String:(String,Color)] = [
+            "OpenHuman":("touchid",.blue),"Dots":("circles.hexagonpath",.mint),"Grok Bot":("face.smiling",.gray),"Hermes":("point.3.connected.trianglepath.dotted",.orange),"Instinct":("bolt",.purple),"Claude Duet":("asterisk",.orange),"Town":("building.2",.indigo),"Fo":("circle.fill",.blue),"Hark Pro":("waveform",.purple),"Kimi AI Agent":("moon",.indigo),"Poke":("hand.raised",.orange),"Rakazo":("square.on.circle",.purple),"Paperclip":("paperclip",.orange),"Turnstone":("square.3.layers.3d",.blue),"Open Minis":("square.3.layers.3d",.blue),"Ox":("hexagon",.yellow)]
+        return Group {
+            if let icon = icons[name] { Image(systemName:icon.0).font(.system(size:small ? 19 : 27,weight:.medium)).foregroundStyle(icon.1) }
+            else if small && !name.hasPrefix("GPT") { Image(systemName:name.hasPrefix("Claude") ? "asterisk" : name.hasPrefix("Gemini") ? "sparkles" : "cpu").foregroundStyle(name.hasPrefix("Claude") ? Color.orange : Color.mint).font(.title3) }
+            else { BrandMark(name: name,fallback:"cpu",size:small ? 22 : 32) }
+        }.frame(width:small ? 28 : 38)
     }
     private func analysisText(_ p:Product) -> String {
         guard let r = AnalysisBoard.result(p) else { return "—" }
@@ -385,39 +347,17 @@ enum RadarSheet: Identifiable {
     private func rating(models: Bool) -> some View {
         let benchmark = store.prefs.benchmark
         let metric = benchmark == .personal ? personalMetric : 0
-        let rows = agentRows
-        let active = store.prefs.personal || store.prefs.coding
+        let rows = agentRows.filter { agentTerm.isEmpty || ($0.name + " " + $0.info + ($0.name == "Hermes" ? " Agent" : "")).localizedCaseInsensitiveContains(agentTerm) }
+        
         let architecture = rows.filter { ArchitectureBoard.full($0.id,fitValues) }
         let remaining = rows.filter { !ArchitectureBoard.full($0.id,fitValues) }
         let favorites = remaining.filter { store.prefs.pins.contains($0.id) }
-        let demo = referenceDemo && benchmark == .personal && metric == 0 && !store.prefs.wonder && architecture.isEmpty && rows.contains { $0.id == "agent/openhuman" && !store.prefs.pins.contains($0.id) }
+        let demo = agentTerm.isEmpty && referenceDemo && benchmark == .personal && metric == 0 && !store.prefs.wonder && architecture.isEmpty && rows.contains { $0.id == "agent/openhuman" && !store.prefs.pins.contains($0.id) }
         let eligible = remaining.filter { !store.prefs.pins.contains($0.id) && $0.result(benchmark,wonder:store.prefs.wonder) != nil }
         let sample = ["Instinct","Claude Duet","Town","Fo","Hark Pro","Kimi AI Agent","Poke"]
         let ranked = demo ? eligible.filter { sample.contains($0.name) } : eligible
         let discovery = ArchitectureBoard.discovery(remaining.filter { (!demo || $0.id != "agent/openhuman") && !store.prefs.pins.contains($0.id) && $0.result(benchmark,wonder:store.prefs.wonder) == nil })
         return VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Menu {
-                    if store.prefs.personal { benchmarkChoice(.personal) }
-                    if store.prefs.coding { benchmarkChoice(.coding) }
-                    if benchmark == .personal {
-                        Picker("Критерий", selection: $personalMetric) {
-                            Text("Общий").tag(0); Text("Разовые").tag(1); Text("Долгие").tag(2)
-                        }
-                    }
-                    Button { sheet = .settings } label: { Label("Настройки", systemImage: "slider.horizontal.3") }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(active ? (benchmark == .personal ? ["Personal Agents","Разовые","Долгие"][min(max(personalMetric,0),2)] : "Coding Agents") : "Нет активных Eval")
-                        Image(systemName:"chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.mint)
-                    }.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                }.accessibilityLabel("Выбрать Eval")
-                Spacer()
-                if active { Link("Eval ↗",destination:benchmark.url).font(.subheadline.weight(.semibold)) }
-                Button { sheet = .settings } label: {
-                    Image(systemName: "slider.horizontal.3").frame(width: 38,height: 34)
-                }.accessibilityLabel("Настройки рейтинга")
-            }.padding(.bottom,4)
             if !store.catalogLoaded { Text("Нет каталога").font(.caption).foregroundStyle(.orange) }
             if rows.isEmpty {
                 ContentUnavailableView {
@@ -428,24 +368,24 @@ enum RadarSheet: Identifiable {
             } else {
                 ScrollView {
                     LazyVStack(spacing:0) {
-                        if demo { demoArchitecture }
+                        if demo { demoArchitecture; Divider() }
                         agentSection("Architecture",items:architecture,benchmark:benchmark,metric:metric,highlight:.mint)
-                        agentSection("Favorites",items:favorites,benchmark:benchmark,metric:metric,highlight:.yellow)
+                        agentSection("Favorites",items:favorites,benchmark:benchmark,metric:metric,highlight:.secondary)
                         if !ranked.isEmpty {
-                            agentSection("Leaderboard",items:Array(ranked.prefix(7)),benchmark:benchmark,metric:metric)
+                            agentSection("Leaderboard",items:agentTerm.isEmpty ? Array(ranked.prefix(7)) : ranked,benchmark:benchmark,metric:metric)
                             Button { sheet = .leaderboard } label: {
-                                HStack { Text("Весь рейтинг"); Spacer(); Image(systemName:"chevron.right") }
-                                    .font(.subheadline.weight(.medium)).frame(minHeight:40).contentShape(Rectangle())
-                            }.buttonStyle(.plain).foregroundStyle(.mint)
+                                HStack { Spacer(); Text("Весь рейтинг"); Spacer() }
+                                    .font(.subheadline.weight(.medium)).frame(minHeight:52).contentShape(Rectangle())
+                            }.buttonStyle(.plain).foregroundStyle(.secondary)
                         }
                         if !discovery.isEmpty {
                             agentSection("Discovery",items:showAllDiscovery ? discovery : Array(discovery.prefix(5)),benchmark:benchmark,metric:metric)
-                            if discovery.count > 5 {
+                            if discovery.count > 5 && !demo {
                                 Button(showAllDiscovery ? "Свернуть" : "Все кандидаты · " + String(discovery.count)) { showAllDiscovery.toggle() }
                                     .font(.subheadline.weight(.medium)).frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)
                             }
                         }
-                        if store.prefs.personal { discoveredRepos }
+                        if store.prefs.personal && agentTerm.isEmpty { DisclosureGroup("Momentum") { discoveredRepos }.font(.footnote).padding(.vertical,12) }
                     }.padding(.bottom,8)
                 }.id(benchmark.rawValue + String(metric))
             }
@@ -456,20 +396,19 @@ enum RadarSheet: Identifiable {
             HStack {
                 Text("Architecture").font(.subheadline.bold()).foregroundStyle(.mint)
                 Spacer()
-                Button("Demo  ×") { referenceDemo = false }
-                    .font(.caption.bold()).foregroundStyle(.orange).padding(.horizontal,9).padding(.vertical,4)
-                    .background(Color.orange.opacity(0.13),in:Capsule()).accessibilityLabel("Закрыть демо")
+                Button("Demo") { referenceDemo = false }
+                    .font(.footnote.bold()).foregroundStyle(.secondary).accessibilityLabel("Закрыть демо")
             }
             Button { sheet = .detail("agent/openhuman") } label: {
                 HStack {
-                    BrandMark(name:"OpenHuman",fallback:"person",size:30)
+                    radarIcon("OpenHuman")
                     VStack(alignment:.leading,spacing:1) {
                         Text("OpenHuman").font(.subheadline.bold())
                         Text("Гипотетический будущий релиз").font(.caption2).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Text("100%").bold().foregroundStyle(.mint)
-                }.padding(8).background(Color.mint.opacity(0.08),in:RoundedRectangle(cornerRadius:12))
+                    Text("100%").font(.title3.bold()).foregroundStyle(.mint)
+                }.frame(minHeight:65).contentShape(Rectangle())
             }.buttonStyle(.plain)
         }
     }
@@ -527,15 +466,26 @@ enum RadarSheet: Identifiable {
             }.font(.subheadline)
         }.padding(.vertical,8)
     }
-    @ViewBuilder private func agentSection(_ name:String, items:[Product], benchmark:Benchmark, metric:Int, highlight:Color = .white) -> some View {
+    @ViewBuilder private func agentSection(_ name:String, items:[Product], benchmark:Benchmark, metric:Int, highlight:Color = .secondary) -> some View {
         if !items.isEmpty {
             HStack {
-                Text(name).font(.subheadline.bold()).foregroundStyle(highlight)
+                Text(name).font(.footnote.weight(.medium)).foregroundStyle(highlight)
                 Spacer()
-                if name == "Leaderboard" { Text(benchmark.rawValue).foregroundStyle(.secondary) }
+                if name == "Leaderboard" {
+                    Menu {
+                        if store.prefs.personal { benchmarkChoice(.personal) }
+                        if store.prefs.coding { benchmarkChoice(.coding) }
+                        if benchmark == .personal {
+                            Picker("Критерий",selection:$personalMetric) {
+                                Text("Общий").tag(0); Text("Разовые").tag(1); Text("Долгие").tag(2)
+                            }
+                        }
+                        Link("Источник Eval",destination:benchmark.url)
+                    } label: { Text(benchmark == .personal && metric != 0 ? (metric == 1 ? "Разовые" : "Долгие") : benchmark.rawValue).foregroundStyle(.secondary) }
+                }
                 else if name == "Architecture" { Text("100%").foregroundStyle(.mint) }
-                else { Text(String(items.count)).foregroundStyle(.secondary) }
-            }.font(.caption.weight(.semibold)).padding(.top,7).padding(.bottom,2)
+                else if name == "Discovery" { Button { Task { await store.refreshMonitor(force:true) } } label: { Image(systemName:"waveform.path.ecg.rectangle") }.accessibilityLabel("Обновить Discovery") }
+            }.font(.caption.weight(.semibold)).padding(.top,14).padding(.bottom,2)
             ForEach(items) { p in
                 row(p, benchmark:benchmark, metric:metric, architecture: name == "Architecture").frame(minHeight:40)
                 Divider()
@@ -563,30 +513,25 @@ enum RadarSheet: Identifiable {
         HStack(spacing: 4) {
             Button { sheet = .detail(product.id) } label: {
                 HStack {
-                    BrandMark(name: product.name, fallback: product.kind == .model ? "cpu" : "person.crop.circle",size:30)
+                    radarIcon(product.name)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(product.name == "Dots" ? "OpenAI Dots" : product.name == "Hermes" ? "Hermes Agent" : product.name).font(.subheadline.bold()).lineLimit(1)
+                        Text(product.name == "Dots" ? "OpenAI Dots" : product.name == "Hermes" ? "Hermes Agent" : product.name).font(.headline).lineLimit(1)
                         if architecture {
                             Text("Eval " + (product.result(benchmark,wonder:store.prefs.wonder)?.format(metric) ?? "—")).font(.caption2).foregroundStyle(.secondary)
                         } else if product.name == "Muse" {
                             Text(store.prefs.wonder ? "Meta · Wonder" : "Meta · Spark").font(.caption).foregroundStyle(.secondary)
                         } else if product.id == "agent/deepseek harness" && benchmark == .personal {
                             Text("Нет Personal Eval").font(.caption).foregroundStyle(.secondary)
-                        } else if product.result(benchmark,wonder:store.prefs.wonder) == nil && product.info != benchmark.rawValue {
+                        } else if product.result(benchmark,wonder:store.prefs.wonder) == nil && product.name == "Rakazo" {
                             Text(product.name == "Rakazo" ? "Bots-first" : product.info).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     Spacer()
                     Text(architecture ? "100%" : product.result(benchmark, wonder: store.prefs.wonder)?.format(metric).replacingOccurrences(of:"%",with:"") ?? "—").fixedSize(horizontal: true, vertical: false)
-                        .font(.headline.weight(.semibold)).monospacedDigit().foregroundStyle(architecture ? Color.mint : Color.primary)
+                        .font(.title3.bold()).monospacedDigit().foregroundStyle(architecture ? Color.mint : Color.primary)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
-            Button { store.pin(product) } label: {
-                Image(systemName: store.prefs.pins.contains(product.id) ? "star.fill" : "star")
-                    .foregroundStyle(store.prefs.pins.contains(product.id) ? Color.yellow : Color.secondary)
-                    .frame(width: 44, height: 44)
-            }.buttonStyle(.borderless).accessibilityLabel("Избранное " + product.name)
-        }
+        }.frame(minHeight:68).contextMenu { pinAction(product) }
     }
     private var favorites: some View {
         List {
@@ -651,61 +596,125 @@ enum RadarSheet: Identifiable {
     }
     @State private var searchRevision = 0
     #if targetEnvironment(simulator)
-    @State private var query = ProcessInfo.processInfo.arguments.contains("-video") ? HFQuery(tasks: [.video]) : ProcessInfo.processInfo.arguments.contains("-testSearch") ? HFQuery(name: "Qwen", tasks: [.text], scale: .medium) : HFQuery()
+    @State private var query = ProcessInfo.processInfo.arguments.contains("-video") ? HFQuery(tasks: [.video]) : HFQuery(scale:HFScale(high:13))
     #else
-    @State private var query = HFQuery()
+    @State private var query = HFQuery(scale:HFScale(high:13))
     #endif
+    @State private var liveHF = false
     private var hfLibrary: some View {
-        VStack(spacing: 0) {
-            HFControls(query: $query)
-            hfFeed
+        VStack(spacing:8) {
+            pills(["Models","Datasets","Watchlist"],$localTab)
+            if localTab == "Models" {
+                Button { filtersOpen = true } label: {
+                    HStack {
+                        Image(systemName:"desktopcomputer").foregroundStyle(.mint)
+                        Text(query.hardware + " · " + String(query.ram) + " GB").font(.headline)
+                        Spacer()
+                        Text(String(max(0,query.ram-query.reserve)) + " GB доступно").font(.footnote).foregroundStyle(.secondary)
+                    }.frame(minHeight:30).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                pills(["Hot","Size","Fit"],$localOrder,small:true)
+                Button { filtersOpen = true } label: {
+                    Text(localSummary).font(.footnote).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)
+                }
+            }
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:0) {
+                    if localTab == "Models" { localModels }
+                    else { localSaved }
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }.scrollDismissesKeyboard(.immediately).refreshable { searchRevision += 1; await store.refresh(force:true) }
+        }.padding(.horizontal,18)
+        .sheet(isPresented:$filtersOpen) {
+            HFEditor(draft:query,sizeFirst:false) { newQuery in
+                query = newQuery
+                localOrder = newQuery.fit ? "Fit" : "Hot"
+                liveHF = true
+                localTab = "Models"
+            }
         }
     }
-    private var hfFeed: some View {
-        List {
-            if query.active {
-                HFMatches(query: query) { model in
-                    hfRow(model.entry, subtitle: model.summary + (query.estimate(model).map { String(format:" · ~%.1f GB RAM", $0) } ?? ""))
-                }.id(query).id(searchRevision)
-            } else {
-            Section("Hot") {
-                ForEach(store.hot?.models ?? []) { model in
-                    hfRow(model.entry, subtitle: model.summary + (query.estimate(model).map { String(format:" · ~%.1f GB RAM", $0) } ?? ""))
-                }
-                if store.hotLoading { ProgressView() }
-                if let error = store.hotError { Text(error).font(.caption).foregroundStyle(.orange) }
-                if store.hot == nil && !store.hotLoading && store.hotError == nil {
-                    Text("Загрузка моделей…").foregroundStyle(.secondary)
-                }
-            }
-            }
-            Section("Сохранено на HF и в приложении") {
-                Picker("Тип", selection: $hfFilter) {
-                    Text("Все").tag("All"); Text("Models").tag("model"); Text("Spaces").tag("space")
-                }.pickerStyle(.segmented)
-                if store.prefs.hfUsername.isEmpty {
-                    Button("Подключить профиль HF") { sheet = .connect }
-                } else {
-                    Text("@" + store.prefs.hfUsername).font(.caption).foregroundStyle(.secondary)
-                }
-                let entries = store.hfFavorites.filter { ($0.type == "model" || $0.type == "space") && (hfFilter == "All" || $0.type == hfFilter) }
-                ForEach(entries) { hfRow($0) }
-                if entries.isEmpty { Text("Нет избранного").font(.caption).foregroundStyle(.secondary) }
-                if let message = store.message { Text(message).font(.caption).foregroundStyle(.orange) }
-            }
-            Section("Datasets") {
-                let datasets = store.hfFavorites.filter { $0.type == "dataset" }
-                ForEach(datasets) { hfRow($0) }
-                if datasets.isEmpty { Text("Нет сохранённых датасетов").font(.caption).foregroundStyle(.secondary) }
-            }
-        }.listStyle(.plain).scrollContentBackground(.hidden)
-        .scrollDismissesKeyboard(.immediately)
-        .task { await store.refreshHot(); await store.refresh() }
-        .refreshable {
-            if query.active { searchRevision += 1 }
-            else { await store.refreshHot(force: true); await store.refresh(force: true) }
+    private var localSummary:String {
+        let scale = query.scale == .any ? "Все размеры" : query.scale.label.replacingOccurrences(of:"До ",with:"≤")
+        return [query.tasks.isEmpty ? "All" : query.taskLabel,scale,query.quant,String(query.context)+"K"].joined(separator:" · ")
+    }
+    private var effectiveQuery:HFQuery {
+        var result = query
+        result.fit = localOrder == "Fit"
+        return result
+    }
+    private var localExamples:[HFTrendingModel] {
+        let entries:[(String,Double,String)] = [
+            ("Qwen/Qwen3-4B",4,"LLM · 4B · Tools"),("google/gemma-3-4b-it",4,"Vision · 4B"),("HuggingFaceTB/SmolLM3-3B",3,"LLM · 3B · Tools"),
+            ("Qwen/Qwen3-1.7B",1.7,"LLM · 1.7B · Tools"),("Qwen/Qwen3-0.6B",0.6,"LLM · 0.6B · Tools"),("google/gemma-3-1b-it",1,"LLM · 1B"),("microsoft/Phi-4-mini-instruct",3.8,"LLM · 3.8B · Tools"),("BAAI/bge-small-en-v1.5",0.033,"Embeddings · 0.033B"),("openai/whisper-tiny",0.039,"Speech · 0.039B")]
+        return entries.map { item in
+            let task = item.2.hasPrefix("Speech") ? "automatic-speech-recognition" : item.2.hasPrefix("Embeddings") ? "feature-extraction" : "text-generation"
+            return HFTrendingModel(id:item.0,likes:nil,downloads:nil,pipeline_tag:task,safetensors:.init(total:Int(item.1*1e9)),tags:[item.2])
         }
     }
+    private func localHeading(_ value:String) -> some View {
+        Text(value).font(.footnote.weight(.medium)).foregroundStyle(.secondary).padding(.top,10)
+    }
+    private func localLine(_ model:HFTrendingModel,example:Bool) -> some View {
+        let ram = query.estimate(model)
+        let fits = (ram ?? .infinity) <= Double(max(0,query.ram-query.reserve))
+        let title = model.id.split(separator:"/").last.map(String.init) ?? model.id
+        let names = ["gemma-3-4b-it":"Gemma 3 4B","gemma-3-1b-it":"Gemma 3 1B","whisper-tiny":"Whisper tiny","bge-small-en-v1.5":"BGE-small-en-v1.5"]
+        let detail = example ? (model.tags?.first ?? model.summary) : model.summary
+        return Button { sheet = .hf(model.entry) } label: {
+            HStack(spacing:12) {
+                Image(systemName:detail.hasPrefix("Vision") ? "eye" : detail.hasPrefix("Speech") ? "waveform" : "cpu").foregroundStyle(.mint).frame(width:24)
+                VStack(alignment:.leading,spacing:3) {
+                    Text(names[title] ?? title).font(.headline).lineLimit(1).minimumScaleFactor(0.73)
+                    Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength:0)
+                VStack(alignment:.trailing,spacing:3) {
+                    Text(ram.map { String(format:"%.1f GB",$0) } ?? "—").font(.headline).foregroundStyle(ram == nil ? Color.gray : fits ? Color.mint : Color.orange)
+                    Text(ram == nil ? "Нет данных" : query.quant+" · оценка").font(.footnote).foregroundStyle(.secondary)
+                }.fixedSize()
+            }.frame(minHeight:68).contentShape(Rectangle())
+        }.buttonStyle(.plain).contextMenu {
+            Button(store.prefs.hfBookmarks[model.entry.id] == nil ? "Сохранить" : "Убрать из сохранённых") { store.bookmark(model.entry) }
+        }.overlay(alignment:.bottom) { Divider() }
+    }
+    @ViewBuilder private var localModels:some View {
+        let demo = referenceDemo && !liveHF && query.term.isEmpty && query.tasks.isEmpty && store.hfFavorites.filter({$0.type == "model"}).isEmpty
+        if demo {
+            let examples = localExamples
+            localHeading("Favorites · Demo")
+            ForEach(examples.prefix(3).filter { effectiveQuery.includes($0) }) { m in localLine(m,example:true) }
+            HStack { localHeading(localOrder + " · пример каталога"); Spacer(); Image(systemName:"flame").foregroundStyle(.orange) }
+            let rest = Array(examples.dropFirst(3)).filter { effectiveQuery.includes($0) }
+            ForEach(localOrder == "Hot" ? rest : rest.sorted { ($0.safetensors?.total ?? 0) < ($1.safetensors?.total ?? 0) }) { m in localLine(m,example:true) }
+            Button { liveHF = true } label: {
+                Text("Поиск в полном каталоге HF  ↗").font(.subheadline.bold()).frame(maxWidth:.infinity,minHeight:38).overlay(Capsule().stroke(Color.gray))
+            }.foregroundStyle(.secondary).padding(.vertical,16)
+        } else {
+            let favorites = store.hfFavorites.filter { $0.type == "model" && (query.term.isEmpty || $0.repo.localizedCaseInsensitiveContains(query.term)) }
+            if !favorites.isEmpty {
+                localHeading("Favorites")
+                ForEach(favorites) { entry in hfRow(entry) }
+            }
+            localHeading(localOrder + " · Hugging Face")
+            HFMatches(query:effectiveQuery,sizeOrder:localOrder == "Size") { m in localLine(m,example:false) }.id(effectiveQuery).id(searchRevision)
+            if liveHF && referenceDemo && query.term.isEmpty { Button("Вернуть пример") { query = HFQuery(scale:HFScale(high:13)); liveHF = false; localOrder = "Hot" }.padding() }
+        }
+    }
+    @ViewBuilder private var localSaved:some View {
+        let isData = localTab == "Datasets"
+        let entries = store.hfFavorites.filter { (!isData || $0.type == "dataset") && (query.term.isEmpty || $0.repo.localizedCaseInsensitiveContains(query.term)) }
+        if !isData { NavigationLink { lists } label: { Label("Мои списки",systemImage:"folder").padding(.vertical,12) } }
+        Button(store.prefs.hfUsername.isEmpty ? "Подключить профиль HF" : "@"+store.prefs.hfUsername) { sheet = .connect }.padding(.vertical,10)
+        ForEach(entries) { entry in hfRow(entry); Divider() }
+        if entries.isEmpty { Text("Нет сохранённых результатов").foregroundStyle(.secondary).padding(.vertical,12) }
+        if isData {
+            var url = URLComponents(string:"https://huggingface.co/datasets")!
+            let _ = url.queryItems = [URLQueryItem(name:"search",value:query.term)]
+            if let link = url.url { Link("Поиск в Hugging Face ↗",destination:link) }
+        }
+    }
+
     private func groupHF(_ group: WatchGroup) -> [HFEntry] {
         var index = store.prefs.hfGroupEntries
         for (id, entry) in store.prefs.hfBookmarks { index[id] = entry }
@@ -739,6 +748,8 @@ enum RadarSheet: Identifiable {
     private var settings: some View {
         List {
             Section("Рейтинг") {
+                Button("Всё избранное") { sheet = .favorites }
+                Button("Поиск по каталогу") { sheet = .search }
                 Toggle("Demo A4.8 · OpenHuman и подборка",isOn:$referenceDemo)
                 Text("Демо показывает гипотетический релиз и семь примеров. Весь рейтинг отсортирован по оценке.").font(.caption)
                 Toggle("Personal", isOn: Binding(get: { store.prefs.personal }, set: { store.updateFilters(personal: $0) }))
@@ -968,63 +979,9 @@ struct HFDetailView: View {
     }
 }
 
-private struct HFControls: View {
-    @Binding var query: HFQuery
-    @State private var showFilters = false
-    @State private var sizeFirst = false
-    @FocusState private var focused: Bool
-    var body: some View {
-        VStack(spacing: 2) {
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Название модели или автор", text: $query.name)
-                    .focused($focused).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .submitLabel(.search).onSubmit { focused = false }
-                if !query.name.isEmpty {
-                    Button { query.name = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.accessibilityLabel("Очистить название")
-                }
-            }.padding(.horizontal, 12).frame(minHeight: 40).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-            Button { focused = false; sizeFirst = false; showFilters = true } label: {
-                HStack {
-                    Image(systemName:"desktopcomputer")
-                    Text(query.hardware).bold()
-                    Text(String(query.ram) + " GB RAM")
-                    Spacer()
-                    Text(query.quant + " · " + String(query.context) + "K")
-                    Image(systemName:"chevron.right")
-                }.font(.caption).padding(.vertical,7).contentShape(Rectangle())
-            }.foregroundStyle(.secondary)
-            HStack(spacing: 10) {
-                Button { focused = false; sizeFirst = false; showFilters = true } label: {
-                    filterTitle(query.taskLabel, !query.tasks.isEmpty)
-                }
-                Button { focused = false; sizeFirst = true; showFilters = true } label: {
-                    filterTitle(query.scale.label, query.scale != .any)
-                }.fixedSize()
-                Spacer(minLength: 0)
-                Button { focused = false; sizeFirst = false; showFilters = true } label: { Label("Фильтры",systemImage:"slider.horizontal.3") }.accessibilityLabel("Расширенные фильтры")
-                if query.active {
-                    Button("Сбросить") { query = HFQuery(); focused = false }.fixedSize()
-                }
-            }.font(.subheadline).frame(minHeight: 42)
-        }.padding(.horizontal, 16)
-        .sheet(isPresented: $showFilters) {
-            HFEditor(draft: query, sizeFirst: sizeFirst) { query = $0 }
-                .presentationDetents([.medium, .large])
-        }
-        #if targetEnvironment(simulator)
-        .onAppear { if ProcessInfo.processInfo.arguments.contains("-filters") { showFilters = true } }
-        #endif
-    }
-    private func filterTitle(_ title: String, _ active: Bool) -> some View {
-        HStack(spacing: 4) {
-            Text(title).lineLimit(1).minimumScaleFactor(0.8)
-            Image(systemName: "chevron.down").font(.caption2.bold())
-        }.foregroundStyle(active ? Color.mint : Color.primary)
-    }
-}
 private struct HFMatches<Row: View>: View {
     let query: HFQuery
+    let sizeOrder: Bool
     let row: (HFTrendingModel) -> Row
     @State private var results: [HFTrendingModel] = []
     @State private var next: [URL] = []
@@ -1033,9 +990,10 @@ private struct HFMatches<Row: View>: View {
     @State private var revision = 0
     @State private var loadedRevision = -1
     @State private var visibleCount = 10
+    private var orderedResults:[HFTrendingModel] { let filtered = results.filter { query.includes($0) }; return sizeOrder ? filtered.sorted { ($0.safetensors?.total ?? Int.max) < ($1.safetensors?.total ?? Int.max) } : filtered }
     var body: some View {
         Section("Результаты") {
-            ForEach(results.filter { query.includes($0) }.prefix(visibleCount)) { model in row(model) }
+            ForEach(orderedResults.prefix(visibleCount)) { model in row(model) }
             if busy { ProgressView().frame(maxWidth: .infinity) }
             else if let error {
                 Text(error).font(.caption).foregroundStyle(.secondary)
@@ -1087,24 +1045,13 @@ private struct RadarNavigation: View {
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: item.icon)
-                            .symbolVariant(selected ? .fill : .none)
+                            .symbolVariant(.none)
                             .font(.system(size: 21, weight: .medium))
                             .frame(height: 25)
                         Text(item.rawValue).font(.system(size: 12, weight: .semibold))
                     }
                     .foregroundStyle(selected ? Color.mint : Color(white: 0.66))
                     .frame(maxWidth: .infinity, minHeight: 54)
-                    .background {
-                        if selected {
-                            LinearGradient(colors: [.mint.opacity(0.10), .clear], startPoint: .top, endPoint: .bottom)
-                        }
-                    }
-                    .overlay(alignment: .top) {
-                        if selected {
-                            Capsule().fill(Color.mint).frame(width: 38, height: 2)
-                                .matchedGeometryEffect(id: "selection", in: indicator)
-                        }
-                    }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

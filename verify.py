@@ -36,9 +36,9 @@ icon=pathlib.Path('App/Assets.xcassets/AppIcon.appiconset')
 for filename in ('Icon120.png','Icon180.png','Icon1024.png'):
     assert (icon/filename).read_bytes()[:8] == b'\x89PNG\r\n\x1a\n'
 print('A4.3.1 visual resource gates OK')
-assert 'BrandMark(name: product.name' in source and 'Text(String(product.name.prefix' not in source
+assert 'radarIcon(product.name' in source and 'Text(String(product.name.prefix' not in source
 assert 'Picker("Критерий"' in source and 'Настройки рейтинга' in source
-assert source.index('Section("Hot")') < source.index('Section("Сохранено на HF и в приложении")') < source.index('Section("Datasets")')
+assert all(token in source for token in ["Models","Datasets","Watchlist","Hot","Size","Fit","localSaved","localModels","HFMatches","effectiveQuery","Поиск агента","Поиск модели","Поиск Hugging Face","analysisSubtitle(p)","Cost/Task ↑","pinAction(product)"])
 assert 'trendingScore' in hf and 'hf-hot.v1.json' in source
 for mark in pathlib.Path('App/Assets.xcassets').glob('brand-*.imageset/mark.png'):
     data=mark.read_bytes()
@@ -60,7 +60,7 @@ assert 'min(14, area.safeAreaInsets.bottom)' in source
 assert 'prefs.removeLegacySeed()' in source
 
 # A4.8 reference layout: conditional architecture, concise leaderboard, catalogue access.
-assert 'MARKETING_VERSION: 4.8.1\n' in pathlib.Path('project.yml').read_text()
+assert 'MARKETING_VERSION: 4.8.2\n' in pathlib.Path('project.yml').read_text()
 assert 'ranked.prefix(7)' in rating and 'sheet = .leaderboard' in rating
 assert rating.index('agentSection("Architecture"') < rating.index('agentSection("Favorites"') < rating.index('agentSection("Leaderboard"') < rating.index('agentSection("Discovery"')
 assert 'if !items.isEmpty' in rating and 'ArchitectureBoard.full' in rating

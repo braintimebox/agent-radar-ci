@@ -10,8 +10,8 @@ xcodegen generate
 xcodebuild -project AgentRadar.xcodeproj -scheme AgentRadar -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 app=build/Build/Products/Release-iphoneos/AgentRadar.app
 test -x "$app/AgentRadar"
-/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist" | grep -Fx 4.8.1
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist" | grep -Fx 56
+/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist" | grep -Fx 4.8.2
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist" | grep -Fx 57
 test -s "$app/catalog.json"
 test -s "$app/Assets.car"
 test -s "$app/AppIcon60x60@2x.png"
