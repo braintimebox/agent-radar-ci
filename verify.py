@@ -60,7 +60,7 @@ assert 'min(14, area.safeAreaInsets.bottom)' in source
 assert 'prefs.removeLegacySeed()' in source
 
 # A4.8 reference layout: conditional architecture, concise leaderboard, catalogue access.
-assert 'MARKETING_VERSION: 4.8\n' in pathlib.Path('project.yml').read_text()
+assert 'MARKETING_VERSION: 4.8.1\n' in pathlib.Path('project.yml').read_text()
 assert 'ranked.prefix(7)' in rating and 'sheet = .leaderboard' in rating
 assert rating.index('agentSection("Architecture"') < rating.index('agentSection("Favorites"') < rating.index('agentSection("Leaderboard"') < rating.index('agentSection("Discovery"')
 assert 'if !items.isEmpty' in rating and 'ArchitectureBoard.full' in rating

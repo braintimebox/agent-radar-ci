@@ -241,7 +241,8 @@ enum RadarSheet: Identifiable {
         HStack {
             if t == .localAI {
                 BrandMark(name: "Hugging Face", fallback: "globe", size: 28)
-                Text("Hugging Face").bold()
+                Text("LocalAI").bold()
+                Text("HF").font(.caption.bold()).foregroundStyle(.secondary)
                 Spacer()
                 NavigationLink { lists } label: { Image(systemName: "folder").frame(width: 44, height: 44) }.accessibilityLabel("Мои списки")
                 Button { sheet = .connect } label: { Image(systemName: "person.crop.circle").frame(width: 44, height: 44) }.accessibilityLabel("Профиль HF")
@@ -284,6 +285,7 @@ enum RadarSheet: Identifiable {
                 ForEach(ModelSort.allCases,id:\.self) { Text($0.rawValue + ($0 == .price ? " ↑" : " ↓")).tag($0) }
             }.pickerStyle(.segmented)
             if allModels {
+                HStack { Spacer(); modelColumns }
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(AnalysisBoard.sorted(store.models.filter { minimumScore == 0 || (AnalysisBoard.result($0)?.score ?? -1) >= minimumScore },modelSort)) { p in
@@ -302,8 +304,8 @@ enum RadarSheet: Identifiable {
                         let titles = (groups.favorites.isEmpty ? 0 : 1) + (groups.top.isEmpty ? 0 : 1)
                         let rowHeight = min(58, max(1, (geo.size.height - CGFloat(titles * 23) - 6) / 10))
                         VStack(spacing: 0) {
-                            modelGroup(groups.favorites, title: "★  Избранное", pinned: true, height: rowHeight)
-                            modelGroup(groups.top, title: "Топ · " + modelSort.rawValue, pinned: false, height: rowHeight)
+                            modelGroup(groups.favorites, title: "Favorites", pinned: true, height: rowHeight)
+                            modelGroup(groups.top, title: "Leaderboard", pinned: false, height: rowHeight)
                         }
                     }
                     if shown.contains(where: { $0.name == "Gemini Helium" }) {
@@ -318,7 +320,7 @@ enum RadarSheet: Identifiable {
             HStack {
                 Text(title).foregroundStyle(pinned ? Color.yellow : Color.secondary)
                 Spacer()
-                Text(String(items.count)).foregroundStyle(.secondary)
+                modelColumns
             }.font(.caption).frame(height: 23)
             ForEach(items) { p in
                 modelLine(p, rank: nil)
@@ -327,6 +329,21 @@ enum RadarSheet: Identifiable {
             }
         }
     }
+    private var modelColumns: some View {
+        HStack(spacing:4) {
+            Text("Score").frame(width:42,alignment:.trailing)
+            Text("Cost/Task").frame(width:68,alignment:.trailing)
+            if modelSort == .value { Text("Value").frame(width:45,alignment:.trailing) }
+        }.font(.caption2).foregroundStyle(.secondary).padding(.trailing,44)
+    }
+    private func modelNumbers(_ p:Product) -> some View {
+        let r = AnalysisBoard.result(p)
+        return HStack(spacing:4) {
+            Text(r.map { String($0.score) } ?? "—").frame(width:42,alignment:.trailing).foregroundStyle(modelSort == .quality ? Color.mint : Color.primary)
+            Text(r?.cost.map { String(format:"$%.2f",$0) } ?? "—").frame(width:68,alignment:.trailing).foregroundStyle(modelSort == .price ? Color.mint : Color.primary)
+            if modelSort == .value { Text(analysisText(p)).frame(width:45,alignment:.trailing).foregroundStyle(.mint) }
+        }.font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+    }
     private func modelLine(_ p: Product, rank: Int?) -> some View {
         HStack(spacing: 0) {
             Button { sheet = .detail(p.id) } label: {
@@ -334,12 +351,10 @@ enum RadarSheet: Identifiable {
                     BrandMark(name: p.name, fallback: "cpu", size: 31)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(p.name.replacingOccurrences(of: " · Max", with: "")).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.74)
-                        Text(analysisSubtitle(p)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(AnalysisBoard.result(p)?.mode ?? p.info).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 3)
-                    Text(analysisText(p))
-                        .font(.headline.weight(.semibold)).monospacedDigit().fixedSize()
-                        .accessibilityLabel(modelSort.rawValue + " " + analysisText(p))
+                    modelNumbers(p)
                 }.frame(maxHeight: .infinity).contentShape(Rectangle())
             }.buttonStyle(.plain)
             Button { store.pin(p) } label: {
@@ -361,6 +376,7 @@ enum RadarSheet: Identifiable {
         guard let r = AnalysisBoard.result(p) else { return p.info + " · AA —" }
         return r.mode + (modelSort == .quality ? (r.cost.map { String(format:" · $%.2f/task",$0) } ?? " · $—") : " · Score " + String(r.score))
     }
+    @AppStorage("referenceDemo.v1") private var referenceDemo = true
     @State private var showAllDiscovery = false
     private var agentRows: [Product] {
         Ranking.agents(store.products,store.prefs,metric:store.prefs.benchmark == .personal ? personalMetric : 0)
@@ -374,8 +390,11 @@ enum RadarSheet: Identifiable {
         let architecture = rows.filter { ArchitectureBoard.full($0.id,fitValues) }
         let remaining = rows.filter { !ArchitectureBoard.full($0.id,fitValues) }
         let favorites = remaining.filter { store.prefs.pins.contains($0.id) }
-        let ranked = remaining.filter { !store.prefs.pins.contains($0.id) && $0.result(benchmark,wonder:store.prefs.wonder) != nil }
-        let discovery = ArchitectureBoard.discovery(remaining.filter { !store.prefs.pins.contains($0.id) && $0.result(benchmark,wonder:store.prefs.wonder) == nil })
+        let demo = referenceDemo && benchmark == .personal && metric == 0 && !store.prefs.wonder && architecture.isEmpty && rows.contains { $0.id == "agent/openhuman" && !store.prefs.pins.contains($0.id) }
+        let eligible = remaining.filter { !store.prefs.pins.contains($0.id) && $0.result(benchmark,wonder:store.prefs.wonder) != nil }
+        let sample = ["Instinct","Claude Duet","Town","Fo","Hark Pro","Kimi AI Agent","Poke"]
+        let ranked = demo ? eligible.filter { sample.contains($0.name) } : eligible
+        let discovery = ArchitectureBoard.discovery(remaining.filter { (!demo || $0.id != "agent/openhuman") && !store.prefs.pins.contains($0.id) && $0.result(benchmark,wonder:store.prefs.wonder) == nil })
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Menu {
@@ -409,6 +428,7 @@ enum RadarSheet: Identifiable {
             } else {
                 ScrollView {
                     LazyVStack(spacing:0) {
+                        if demo { demoArchitecture }
                         agentSection("Architecture",items:architecture,benchmark:benchmark,metric:metric,highlight:.mint)
                         agentSection("Favorites",items:favorites,benchmark:benchmark,metric:metric,highlight:.yellow)
                         if !ranked.isEmpty {
@@ -419,8 +439,8 @@ enum RadarSheet: Identifiable {
                             }.buttonStyle(.plain).foregroundStyle(.mint)
                         }
                         if !discovery.isEmpty {
-                            agentSection("Discovery",items:showAllDiscovery ? discovery : Array(discovery.prefix(6)),benchmark:benchmark,metric:metric)
-                            if discovery.count > 6 {
+                            agentSection("Discovery",items:showAllDiscovery ? discovery : Array(discovery.prefix(5)),benchmark:benchmark,metric:metric)
+                            if discovery.count > 5 {
                                 Button(showAllDiscovery ? "Свернуть" : "Все кандидаты · " + String(discovery.count)) { showAllDiscovery.toggle() }
                                     .font(.subheadline.weight(.medium)).frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)
                             }
@@ -430,6 +450,28 @@ enum RadarSheet: Identifiable {
                 }.id(benchmark.rawValue + String(metric))
             }
         }.padding(.horizontal,16).background(Color.black)
+    }
+    private var demoArchitecture: some View {
+        VStack(spacing: 3) {
+            HStack {
+                Text("Architecture").font(.subheadline.bold()).foregroundStyle(.mint)
+                Spacer()
+                Button("Demo  ×") { referenceDemo = false }
+                    .font(.caption.bold()).foregroundStyle(.orange).padding(.horizontal,9).padding(.vertical,4)
+                    .background(Color.orange.opacity(0.13),in:Capsule()).accessibilityLabel("Закрыть демо")
+            }
+            Button { sheet = .detail("agent/openhuman") } label: {
+                HStack {
+                    BrandMark(name:"OpenHuman",fallback:"person",size:30)
+                    VStack(alignment:.leading,spacing:1) {
+                        Text("OpenHuman").font(.subheadline.bold())
+                        Text("Гипотетический будущий релиз").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text("100%").bold().foregroundStyle(.mint)
+                }.padding(8).background(Color.mint.opacity(0.08),in:RoundedRectangle(cornerRadius:12))
+            }.buttonStyle(.plain)
+        }
     }
     private var fullLeaderboard: some View {
         let benchmark = store.prefs.benchmark
@@ -485,17 +527,17 @@ enum RadarSheet: Identifiable {
             }.font(.subheadline)
         }.padding(.vertical,8)
     }
-    @ViewBuilder private func agentSection(_ name:String, items:[Product], benchmark:Benchmark, metric:Int, highlight:Color = .secondary) -> some View {
+    @ViewBuilder private func agentSection(_ name:String, items:[Product], benchmark:Benchmark, metric:Int, highlight:Color = .white) -> some View {
         if !items.isEmpty {
             HStack {
-                Text(name).foregroundStyle(highlight)
+                Text(name).font(.subheadline.bold()).foregroundStyle(highlight)
                 Spacer()
                 if name == "Leaderboard" { Text(benchmark.rawValue).foregroundStyle(.secondary) }
                 else if name == "Architecture" { Text("100%").foregroundStyle(.mint) }
                 else { Text(String(items.count)).foregroundStyle(.secondary) }
-            }.font(.caption.weight(.semibold)).padding(.top,10).padding(.bottom,3)
+            }.font(.caption.weight(.semibold)).padding(.top,7).padding(.bottom,2)
             ForEach(items) { p in
-                row(p, benchmark:benchmark, metric:metric, architecture: name == "Architecture").frame(minHeight:48)
+                row(p, benchmark:benchmark, metric:metric, architecture: name == "Architecture").frame(minHeight:40)
                 Divider()
             }
         }
@@ -521,7 +563,7 @@ enum RadarSheet: Identifiable {
         HStack(spacing: 4) {
             Button { sheet = .detail(product.id) } label: {
                 HStack {
-                    BrandMark(name: product.name, fallback: product.kind == .model ? "cpu" : "person.crop.circle",size:40)
+                    BrandMark(name: product.name, fallback: product.kind == .model ? "cpu" : "person.crop.circle",size:30)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(product.name == "Dots" ? "OpenAI Dots" : product.name == "Hermes" ? "Hermes Agent" : product.name).font(.subheadline.bold()).lineLimit(1)
                         if architecture {
@@ -531,11 +573,11 @@ enum RadarSheet: Identifiable {
                         } else if product.id == "agent/deepseek harness" && benchmark == .personal {
                             Text("Нет Personal Eval").font(.caption).foregroundStyle(.secondary)
                         } else if product.result(benchmark,wonder:store.prefs.wonder) == nil && product.info != benchmark.rawValue {
-                            Text(product.info).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            Text(product.name == "Rakazo" ? "Bots-first" : product.info).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     Spacer()
-                    Text(architecture ? "100%" : product.result(benchmark, wonder: store.prefs.wonder)?.format(metric) ?? "—").fixedSize(horizontal: true, vertical: false)
+                    Text(architecture ? "100%" : product.result(benchmark, wonder: store.prefs.wonder)?.format(metric).replacingOccurrences(of:"%",with:"") ?? "—").fixedSize(horizontal: true, vertical: false)
                         .font(.headline.weight(.semibold)).monospacedDigit().foregroundStyle(architecture ? Color.mint : Color.primary)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -623,12 +665,12 @@ enum RadarSheet: Identifiable {
         List {
             if query.active {
                 HFMatches(query: query) { model in
-                    hfRow(model.entry, subtitle: model.summary + (query.fit ? (query.estimate(model).map { String(format:" · ~%.1f GB", $0) } ?? "") : ""))
+                    hfRow(model.entry, subtitle: model.summary + (query.estimate(model).map { String(format:" · ~%.1f GB RAM", $0) } ?? ""))
                 }.id(query).id(searchRevision)
             } else {
             Section("Hot") {
                 ForEach(store.hot?.models ?? []) { model in
-                    hfRow(model.entry, subtitle: model.summary)
+                    hfRow(model.entry, subtitle: model.summary + (query.estimate(model).map { String(format:" · ~%.1f GB RAM", $0) } ?? ""))
                 }
                 if store.hotLoading { ProgressView() }
                 if let error = store.hotError { Text(error).font(.caption).foregroundStyle(.orange) }
@@ -697,6 +739,8 @@ enum RadarSheet: Identifiable {
     private var settings: some View {
         List {
             Section("Рейтинг") {
+                Toggle("Demo A4.8 · OpenHuman и подборка",isOn:$referenceDemo)
+                Text("Демо показывает гипотетический релиз и семь примеров. Весь рейтинг отсортирован по оценке.").font(.caption)
                 Toggle("Personal", isOn: Binding(get: { store.prefs.personal }, set: { store.updateFilters(personal: $0) }))
                 Toggle("Coding", isOn: Binding(get: { store.prefs.coding }, set: { store.updateFilters(coding: $0) }))
                 Toggle("Muse Wonder", isOn: Binding(get: { store.prefs.wonder }, set: { store.prefs.wonder = $0; store.save() }))
@@ -940,7 +984,17 @@ private struct HFControls: View {
                     Button { query.name = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.accessibilityLabel("Очистить название")
                 }
             }.padding(.horizontal, 12).frame(minHeight: 40).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-            HStack(spacing: 14) {
+            Button { focused = false; sizeFirst = false; showFilters = true } label: {
+                HStack {
+                    Image(systemName:"desktopcomputer")
+                    Text(query.hardware).bold()
+                    Text(String(query.ram) + " GB RAM")
+                    Spacer()
+                    Text(query.quant + " · " + String(query.context) + "K")
+                    Image(systemName:"chevron.right")
+                }.font(.caption).padding(.vertical,7).contentShape(Rectangle())
+            }.foregroundStyle(.secondary)
+            HStack(spacing: 10) {
                 Button { focused = false; sizeFirst = false; showFilters = true } label: {
                     filterTitle(query.taskLabel, !query.tasks.isEmpty)
                 }
@@ -948,7 +1002,7 @@ private struct HFControls: View {
                     filterTitle(query.scale.label, query.scale != .any)
                 }.fixedSize()
                 Spacer(minLength: 0)
-                Button { focused = false; sizeFirst = false; showFilters = true } label: { Image(systemName:"slider.horizontal.3") }.accessibilityLabel("Расширенные фильтры")
+                Button { focused = false; sizeFirst = false; showFilters = true } label: { Label("Фильтры",systemImage:"slider.horizontal.3") }.accessibilityLabel("Расширенные фильтры")
                 if query.active {
                     Button("Сбросить") { query = HFQuery(); focused = false }.fixedSize()
                 }
@@ -1078,20 +1132,24 @@ private struct HFEditor: View {
                     if !term.isEmpty { Button { term = "" } label: { Image(systemName: "xmark.circle.fill") } }
                 }.padding(10).background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10)).padding(.horizontal)
                 List {
-                    Section("Устройство и формат") {
+                    Section("Hardware · RAM / Size") {
                         Picker("Профиль",selection:$draft.hardware) {
                             ForEach(["Mac M1","Lenovo","Custom"],id:\.self) { Text($0) }
                         }.onChange(of:draft.hardware) { _, value in if value != "Custom" { draft.ram = 8 } }
                         Stepper("RAM: " + String(draft.ram) + " GB",value:$draft.ram,in:4...128,step:4)
                         Stepper("Резерв: " + String(draft.reserve) + " GB",value:$draft.reserve,in:0...16)
                         Toggle("По оценке RAM",isOn:$draft.fit)
+                    }
+                    Section("Runtime / Format") {
                         Picker("Формат",selection:$draft.format) { ForEach(["All","GGUF","MLX","ONNX","Safetensors"],id:\.self) { Text($0) } }
                         Picker("Runtime (формат)",selection:$draft.runtime) { ForEach(["All","Ollama","llama.cpp","MLX","LM Studio","ONNX"],id:\.self) { Text($0) } }
+                    }
+                    Section("Quant / Context") {
                         Picker("Квантизация для оценки",selection:$draft.quant) { ForEach(["Q2","Q3","Q4","Q5","Q6","Q8","FP16"],id:\.self) { Text($0) } }
                         Picker("Контекст для оценки",selection:$draft.context) { ForEach([4,8,16,32,64,128],id:\.self) { Text(String($0)+"K").tag($0) } }
                         Text("RAM — ориентир по весам, накладным расходам и условному резерву KV-cache (0.06 GB на 1K токенов). Реальный контекст и совместимость Runtime не подтверждаются. Неизвестный размер исключается RAM-фильтром.").font(.caption)
                     }
-                    Section("Возможности и порядок") {
+                    Section("Tools / Reasoning") {
                         Toggle("Tool calling (тег HF)",isOn:$draft.toolCalling)
                         Toggle("Reasoning (тег HF)",isOn:$draft.reasoning)
                         Picker("Сортировка",selection:$draft.sort) {
