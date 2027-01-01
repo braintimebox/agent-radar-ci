@@ -164,13 +164,13 @@ enum RadarTab: String, CaseIterable, Identifiable {
     }
 }
 enum RadarSheet: Identifiable {
-    case add(ProductKind), detail(String), settings, connect, group, hf(HFEntry), search, favorites
+    case add(ProductKind), detail(String), settings, connect, group, hf(HFEntry), search, favorites, leaderboard
     var id: String {
         switch self {
         case .add(let kind): return "add/" + kind.rawValue
         case .detail(let id): return "detail/" + id
         case .hf(let entry): return "detail/" + entry.id
-        case .settings: return "settings"; case .connect: return "connect"; case .group: return "group"; case .search: return "search"; case .favorites: return "favorites"
+        case .leaderboard: return "leaderboard"; case .settings: return "settings"; case .connect: return "connect"; case .group: return "group"; case .search: return "search"; case .favorites: return "favorites"
         }
     }
 }
@@ -228,6 +228,7 @@ enum RadarSheet: Identifiable {
                 case .group: NewGroupView(store: store)
                 case .hf(let entry): HFDetailView(store: store, entry: entry)
                 case .favorites: favorites
+                case .leaderboard: fullLeaderboard
                 case .search: AddProductView(store: store, kind: nil)
                 }
             }
@@ -246,7 +247,8 @@ enum RadarSheet: Identifiable {
                 Button { sheet = .connect } label: { Image(systemName: "person.crop.circle").frame(width: 44, height: 44) }.accessibilityLabel("Профиль HF")
             } else {
                 Image(systemName: "scope").foregroundStyle(.mint)
-                Text("Agent Radar").bold().lineLimit(1).minimumScaleFactor(0.8)
+                Text("Radar").bold().lineLimit(1)
+                Text("A" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "4.8")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 if t == .agents {
                     Button { sheet = .favorites } label: { Image(systemName: "star").frame(width: 44, height: 44) }.accessibilityLabel("Всё избранное")
@@ -279,7 +281,7 @@ enum RadarSheet: Identifiable {
                 Button { sheet = .favorites } label: { Label("Избранное", systemImage: "star") }
             }.font(.caption).foregroundStyle(.secondary)
             Picker("Показатель",selection:$modelSort) {
-                ForEach(ModelSort.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                ForEach(ModelSort.allCases,id:\.self) { Text($0.rawValue + ($0 == .price ? " ↑" : " ↓")).tag($0) }
             }.pickerStyle(.segmented)
             if allModels {
                 ScrollView {
@@ -359,41 +361,44 @@ enum RadarSheet: Identifiable {
         guard let r = AnalysisBoard.result(p) else { return p.info + " · AA —" }
         return r.mode + (modelSort == .quality ? (r.cost.map { String(format:" · $%.2f/task",$0) } ?? " · $—") : " · Score " + String(r.score))
     }
+    @State private var showAllDiscovery = false
+    private var agentRows: [Product] {
+        Ranking.agents(store.products,store.prefs,metric:store.prefs.benchmark == .personal ? personalMetric : 0)
+            .filter { ArchitectureBoard.visible($0,values:fitValues) }
+    }
     private func rating(models: Bool) -> some View {
-        let benchmark = models ? Benchmark.models : store.prefs.benchmark
-        let metric = !models && benchmark == .personal ? personalMetric : 0
-        let rows = models ? store.models : Ranking.agents(store.products, store.prefs, metric: metric).filter { ArchitectureBoard.visible($0, values: fitValues) }
-        let active = models || store.prefs.personal || store.prefs.coding
-        return VStack(spacing: 10) {
-            HStack(alignment: .center) {
-                if models {
-                    benchmarkLabel("Models", benchmark: benchmark, selectable: false)
-                } else {
-                    Menu {
-                        if store.prefs.personal { benchmarkChoice(.personal) }
-                        if store.prefs.coding { benchmarkChoice(.coding) }
-                        Button { sheet = .settings } label: { Label("Настроить Eval", systemImage: "slider.horizontal.3") }
-                    } label: {
-                        benchmarkLabel(active ? (benchmark == .personal ? "Personal Agents" : "Coding Agents") : "Нет активных Eval", benchmark: benchmark, selectable: true)
+        let benchmark = store.prefs.benchmark
+        let metric = benchmark == .personal ? personalMetric : 0
+        let rows = agentRows
+        let active = store.prefs.personal || store.prefs.coding
+        let architecture = rows.filter { ArchitectureBoard.full($0.id,fitValues) }
+        let remaining = rows.filter { !ArchitectureBoard.full($0.id,fitValues) }
+        let favorites = remaining.filter { store.prefs.pins.contains($0.id) }
+        let ranked = remaining.filter { !store.prefs.pins.contains($0.id) && $0.result(benchmark,wonder:store.prefs.wonder) != nil }
+        let discovery = ArchitectureBoard.discovery(remaining.filter { !store.prefs.pins.contains($0.id) && $0.result(benchmark,wonder:store.prefs.wonder) == nil })
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Menu {
+                    if store.prefs.personal { benchmarkChoice(.personal) }
+                    if store.prefs.coding { benchmarkChoice(.coding) }
+                    if benchmark == .personal {
+                        Picker("Критерий", selection: $personalMetric) {
+                            Text("Общий").tag(0); Text("Разовые").tag(1); Text("Долгие").tag(2)
+                        }
                     }
-                    .tint(.white)
-                    .accessibilityLabel("Выбрать Eval")
-                }
+                    Button { sheet = .settings } label: { Label("Настройки", systemImage: "slider.horizontal.3") }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(active ? (benchmark == .personal ? ["Personal Agents","Разовые","Долгие"][min(max(personalMetric,0),2)] : "Coding Agents") : "Нет активных Eval")
+                        Image(systemName:"chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.mint)
+                    }.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                }.accessibilityLabel("Выбрать Eval")
                 Spacer()
-                if active { Link("Eval ↗", destination: benchmark.url).font(.subheadline.weight(.semibold)) }
-            }
-            if !models && benchmark == .personal && active {
-                Picker("Критерий", selection: $personalMetric) {
-                    Text("Общий").tag(0); Text("Разовые").tag(1); Text("Долгие").tag(2)
-                }.pickerStyle(.segmented)
-            }
-            HStack {
-                Text(benchmark.rawValue + " · " + benchmark.snapshot.replacingOccurrences(of: ".2026", with: ".26"))
-                Spacer()
+                if active { Link("Eval ↗",destination:benchmark.url).font(.subheadline.weight(.semibold)) }
                 Button { sheet = .settings } label: {
-                    Label("Настройки", systemImage: "slider.horizontal.3")
+                    Image(systemName: "slider.horizontal.3").frame(width: 38,height: 34)
                 }.accessibilityLabel("Настройки рейтинга")
-            }.font(.caption).foregroundStyle(.secondary)
+            }.padding(.bottom,4)
             if !store.catalogLoaded { Text("Нет каталога").font(.caption).foregroundStyle(.orange) }
             if rows.isEmpty {
                 ContentUnavailableView {
@@ -403,23 +408,58 @@ enum RadarSheet: Identifiable {
                 }
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 0) {
-                        let architecture = rows.filter { ArchitectureBoard.full($0.id,fitValues) }
-                        let remaining = rows.filter { !ArchitectureBoard.full($0.id,fitValues) }
-                        agentSection("Architecture", items: architecture, benchmark: benchmark, metric: metric, highlight: .mint)
-                        agentSection("★  Избранное", items: remaining.filter { store.prefs.pins.contains($0.id) }, benchmark: benchmark, metric: metric, highlight: .yellow)
-                        agentSection("Leaderboard", items: remaining.filter { !store.prefs.pins.contains($0.id) && $0.result(benchmark,wonder:store.prefs.wonder) != nil }, benchmark: benchmark, metric: metric)
-                        agentSection("Discovery", items: remaining.filter { !store.prefs.pins.contains($0.id) && $0.result(benchmark,wonder:store.prefs.wonder) == nil }, benchmark: benchmark, metric: metric)
-                        if !models && store.prefs.personal { discoveredRepos }
-                    }
+                    LazyVStack(spacing:0) {
+                        agentSection("Architecture",items:architecture,benchmark:benchmark,metric:metric,highlight:.mint)
+                        agentSection("Favorites",items:favorites,benchmark:benchmark,metric:metric,highlight:.yellow)
+                        if !ranked.isEmpty {
+                            agentSection("Leaderboard",items:Array(ranked.prefix(7)),benchmark:benchmark,metric:metric)
+                            Button { sheet = .leaderboard } label: {
+                                HStack { Text("Весь рейтинг"); Spacer(); Image(systemName:"chevron.right") }
+                                    .font(.subheadline.weight(.medium)).frame(minHeight:40).contentShape(Rectangle())
+                            }.buttonStyle(.plain).foregroundStyle(.mint)
+                        }
+                        if !discovery.isEmpty {
+                            agentSection("Discovery",items:showAllDiscovery ? discovery : Array(discovery.prefix(6)),benchmark:benchmark,metric:metric)
+                            if discovery.count > 6 {
+                                Button(showAllDiscovery ? "Свернуть" : "Все кандидаты · " + String(discovery.count)) { showAllDiscovery.toggle() }
+                                    .font(.subheadline.weight(.medium)).frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)
+                            }
+                        }
+                        if store.prefs.personal { discoveredRepos }
+                    }.padding(.bottom,8)
                 }.id(benchmark.rawValue + String(metric))
             }
-        }.padding(.horizontal, 16).background(Color.black)
+        }.padding(.horizontal,16).background(Color.black)
+    }
+    private var fullLeaderboard: some View {
+        let benchmark = store.prefs.benchmark
+        let metric = benchmark == .personal ? personalMetric : 0
+        let ranked = agentRows.filter { $0.result(benchmark,wonder:store.prefs.wonder) != nil }.sorted {
+            let a = $0.result(benchmark,wonder:store.prefs.wonder)?.values ?? []
+            let b = $1.result(benchmark,wonder:store.prefs.wonder)?.values ?? []
+            let x = a.indices.contains(metric) ? a[metric] : -Double.infinity
+            let y = b.indices.contains(metric) ? b[metric] : -Double.infinity
+            return x == y ? $0.name < $1.name : x > y
+        }
+        return List {
+            Section(benchmark.rawValue + " · " + benchmark.snapshot) {
+                ForEach(ranked) { p in
+                    HStack {
+                        NavigationLink { ProductDetailView(store:store,id:p.id) } label: {
+                            HStack { ProductLabel(product:p); Spacer(); Text(p.result(benchmark,wonder:store.prefs.wonder)?.format(metric) ?? "—").monospacedDigit().font(.subheadline.bold()) }
+                        }
+                        Button { store.pin(p) } label: {
+                            Image(systemName:store.prefs.pins.contains(p.id) ? "star.fill" : "star").foregroundStyle(store.prefs.pins.contains(p.id) ? Color.yellow : Color.secondary)
+                        }.buttonStyle(.borderless).accessibilityLabel("Избранное " + p.name)
+                    }
+                }
+            }
+        }.navigationTitle("Весь рейтинг").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Готово") { sheet = nil } } }
     }
     private var discoveredRepos: some View {
         VStack(alignment:.leading,spacing:8) {
             HStack {
-                Text("Momentum · кандидаты").font(.caption).foregroundStyle(.secondary)
+                Text("Momentum").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button { Task { await store.refreshMonitor(force:true) } } label: { Image(systemName:"arrow.clockwise") }
                     .disabled(store.monitorBusy).accessibilityLabel("Обновить Discovery")
@@ -450,10 +490,12 @@ enum RadarSheet: Identifiable {
             HStack {
                 Text(name).foregroundStyle(highlight)
                 Spacer()
-                Text(name == "Architecture" ? "100%" : String(items.count)).foregroundStyle(name == "Architecture" ? Color.mint : Color.secondary)
-            }.font(.caption).padding(.vertical,10)
+                if name == "Leaderboard" { Text(benchmark.rawValue).foregroundStyle(.secondary) }
+                else if name == "Architecture" { Text("100%").foregroundStyle(.mint) }
+                else { Text(String(items.count)).foregroundStyle(.secondary) }
+            }.font(.caption.weight(.semibold)).padding(.top,10).padding(.bottom,3)
             ForEach(items) { p in
-                row(p, benchmark:benchmark, metric:metric).padding(.vertical,9)
+                row(p, benchmark:benchmark, metric:metric, architecture: name == "Architecture").frame(minHeight:48)
                 Divider()
             }
         }
@@ -475,24 +517,26 @@ enum RadarSheet: Identifiable {
             else { Text(benchmark.rawValue) }
         }
     }
-    private func row(_ product: Product, benchmark: Benchmark, metric: Int) -> some View {
+    private func row(_ product: Product, benchmark: Benchmark, metric: Int, architecture: Bool = false) -> some View {
         HStack(spacing: 4) {
             Button { sheet = .detail(product.id) } label: {
                 HStack {
-                    BrandMark(name: product.name, fallback: product.kind == .model ? "cpu" : "person.crop.circle")
+                    BrandMark(name: product.name, fallback: product.kind == .model ? "cpu" : "person.crop.circle",size:40)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(product.name).font(.subheadline.bold()).lineLimit(2)
-                        if product.name == "Muse" {
+                        Text(product.name == "Dots" ? "OpenAI Dots" : product.name == "Hermes" ? "Hermes Agent" : product.name).font(.subheadline.bold()).lineLimit(1)
+                        if architecture {
+                            Text("Eval " + (product.result(benchmark,wonder:store.prefs.wonder)?.format(metric) ?? "—")).font(.caption2).foregroundStyle(.secondary)
+                        } else if product.name == "Muse" {
                             Text(store.prefs.wonder ? "Meta · Wonder" : "Meta · Spark").font(.caption).foregroundStyle(.secondary)
                         } else if product.id == "agent/deepseek harness" && benchmark == .personal {
                             Text("Нет Personal Eval").font(.caption).foregroundStyle(.secondary)
-                        } else if product.info != benchmark.rawValue {
-                            Text(product.info).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        } else if product.result(benchmark,wonder:store.prefs.wonder) == nil && product.info != benchmark.rawValue {
+                            Text(product.info).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     Spacer()
-                    Text(product.result(benchmark, wonder: store.prefs.wonder)?.format(metric) ?? "—").fixedSize(horizontal: true, vertical: false)
-                        .font(.title3.weight(.semibold)).monospacedDigit()
+                    Text(architecture ? "100%" : product.result(benchmark, wonder: store.prefs.wonder)?.format(metric) ?? "—").fixedSize(horizontal: true, vertical: false)
+                        .font(.headline.weight(.semibold)).monospacedDigit().foregroundStyle(architecture ? Color.mint : Color.primary)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
             Button { store.pin(product) } label: {

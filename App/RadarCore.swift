@@ -88,7 +88,7 @@ struct WatchGroup: Codable, Identifiable {
     var collectionSlug: String? = nil
 }
 struct Preferences: Codable {
-    var pins: Set<String> = ["agent/dots","agent/grok bot","agent/muse","agent/hermes","agent/openbot","agent/openhuman"]
+    var pins: Set<String> = ["agent/dots","agent/grok bot","agent/hermes"]
     var hidden: Set<String> = []
     var custom: [Product] = ["OpenBot","OpenHuman"].map { Product(id: Product.key($0, .agent), name: $0, kind: .agent, info: "Ожидает Eval", evals: []) }
     var personal = true
@@ -350,6 +350,14 @@ enum ArchitectureBoard {
         return products + candidates.compactMap { name,info in
             let id = Product.key(name,.agent)
             return ids.contains(id) ? nil : Product(id:id,name:name,kind:.agent,info:info,evals:[])
+        }
+    }
+    static func discovery(_ products:[Product]) -> [Product] {
+        let priority = candidates.map { Product.key($0.0,.agent) }
+        return products.sorted { a,b in
+            let x = priority.firstIndex(of:a.id) ?? Int.max
+            let y = priority.firstIndex(of:b.id) ?? Int.max
+            return x == y ? a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending : x < y
         }
     }
     static func visible(_ p:Product, values:[String:Int]) -> Bool {

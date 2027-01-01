@@ -28,7 +28,7 @@ assert 'Link("Источник Eval ↗", destination: result.benchmark.url)' in
 print("A4.3 source gates OK")
 
 # Visual regression gates: branded header, a single compact benchmark control and real icon assets.
-assert 'Text("Agent Radar")' in source
+assert 'Text("Radar")' in source and 'CFBundleShortVersionString' in source
 rating = source[source.index('private func rating('):source.index('private func row(')]
 assert 'Toggle(' not in rating and 'Menu {' in rating and 'ScrollView {' in rating
 assert 'private var hfLibrary' in source and 'private var favorites' in source
@@ -58,3 +58,10 @@ print('All',len(names),'catalog items mapped')
 assert '.safeAreaInset(edge: .bottom' not in source
 assert 'min(14, area.safeAreaInsets.bottom)' in source
 assert 'prefs.removeLegacySeed()' in source
+
+# A4.8 reference layout: conditional architecture, concise leaderboard, catalogue access.
+assert 'MARKETING_VERSION: 4.8\n' in pathlib.Path('project.yml').read_text()
+assert 'ranked.prefix(7)' in rating and 'sheet = .leaderboard' in rating
+assert rating.index('agentSection("Architecture"') < rating.index('agentSection("Favorites"') < rating.index('agentSection("Leaderboard"') < rating.index('agentSection("Discovery"')
+assert 'if !items.isEmpty' in rating and 'ArchitectureBoard.full' in rating
+print('A4.8 reference layout gates OK')

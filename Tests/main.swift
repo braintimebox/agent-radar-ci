@@ -154,3 +154,8 @@ var advancedHF = HFQuery()
 advancedHF.format = "GGUF"; advancedHF.runtime = "llama.cpp"; advancedHF.toolCalling = true; advancedHF.sort = "downloads"
 let advancedURL = try advancedHF.urls()[0].absoluteString
 check(advancedURL.contains("filter=gguf") && advancedURL.contains("filter=tool-use") && advancedURL.contains("sort=downloads"), "Advanced HF URL parameters")
+let referencePrefs = Preferences()
+check(referencePrefs.pins == ["agent/dots","agent/grok bot","agent/hermes"], "A4.8 default favorites")
+let referenceDiscovery = ArchitectureBoard.discovery(ArchitectureBoard.complete([]))
+check(referenceDiscovery.prefix(6).map(\.name) == ["Rakazo","OpenHuman","Paperclip","Turnstone","Open Minis","Ox"], "Reference candidates in intended order")
+check(referenceDiscovery.allSatisfy{ !ArchitectureBoard.full($0.id,[:]) }, "No fictional architecture match")
