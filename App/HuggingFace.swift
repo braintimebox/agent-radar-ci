@@ -246,14 +246,21 @@ struct HFQuery: Hashable {
     }
     func estimate(_ m:HFTrendingModel) -> Double? {
         guard let n = m.safetensors?.total, n > 0 else { return nil }
-        let bits = ["Q2":2.0,"Q3":3,"Q4":4,"Q5":5,"Q6":6,"Q8":8,"FP16":16][quant] ?? 4
+        let bitMap: [String:Double] = ["Q2":2,"Q3":3,"Q4":4,"Q5":5,"Q6":6,"Q8":8,"FP16":16]
+        let bits: Double = bitMap[quant] ?? 4.0
         // Weight estimate + runtime overhead + illustrative KV reserve. Real KV cache is architecture dependent.
-        let kvReserve = ["text-generation","image-text-to-text"].contains(m.pipeline_tag ?? "") ? Double(context)*0.06 : 0
-        return Double(n)*bits/8/1_000_000_000*1.15 + 0.8 + kvReserve
+        let isLanguageModel = m.pipeline_tag == "text-generation" || m.pipeline_tag == "image-text-to-text"
+        let kvReserve: Double = isLanguageModel ? Double(context) * 0.06 : 0.0
+        let bytesPerParameter: Double = bits / 8.0
+        let weightsGB: Double = Double(n) / 1_000_000_000.0 * bytesPerParameter
+        let runtimeGB: Double = weightsGB * 1.15 + 0.8
+        return runtimeGB + kvReserve
     }
     func includes(_ m:HFTrendingModel) -> Bool {
         guard fit else { return true }
-        return estimate(m).map { $0 <= Double(max(0,ram-reserve)) } ?? false
+        guard let memory = estimate(m) else { return false }
+        let available: Double = Double(max(0,ram-reserve))
+        return memory <= available
     }
     func ordered(_ models:[HFTrendingModel]) -> [HFTrendingModel] {
         var seen = Set<String>()
