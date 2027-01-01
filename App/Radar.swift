@@ -184,7 +184,7 @@ enum RadarSheet: Identifiable {
     #endif
     @State private var sheet: RadarSheet?
     @AppStorage("fit.preferences.v1") private var fitData = Data()
-    @AppStorage("modelSort.v1") private var modelSort = ModelSort.price
+    @State private var modelSort = ModelSort.quality
     @AppStorage("aa.minScore.v1") private var minimumScore = 0
     private var fitValues: [String:Int] { (try? JSONDecoder().decode([String:Int].self,from:fitData)) ?? [:] }
     @AppStorage("personalMetric.v1") private var personalMetric = 0
@@ -241,7 +241,7 @@ enum RadarSheet: Identifiable {
     @State private var agentTerm = ""
     @State private var modelTerm = ""
     @State private var localTab = "Models"
-    @State private var localOrder = "Hot"
+    @State private var localOrder = HFQuery.restore().fit ? "Fit" : "Hot"
     @State private var filtersOpen = false
     @State private var allModels = false
     private func header(_ t: RadarTab) -> some View {
@@ -278,11 +278,11 @@ enum RadarSheet: Identifiable {
         let all = AnalysisBoard.sorted(store.models.filter { (modelTerm.isEmpty || $0.name.localizedCaseInsensitiveContains(modelTerm)) && (minimumScore == 0 || (AnalysisBoard.result($0)?.score ?? -1) >= minimumScore) },modelSort)
         return ScrollView {
             LazyVStack(spacing:0) {
-                pills(ModelSort.allCases.map(\.rawValue),Binding(get:{modelSort.rawValue},set:{modelSort = ModelSort(rawValue:$0) ?? .price}))
+                pills(ModelSort.allCases.map(\.rawValue),Binding(get:{modelSort.rawValue},set:{modelSort = ModelSort(rawValue:$0) ?? .quality}))
                 HStack {
                     Link("Artificial Analysis",destination:AnalysisBoard.source)
                     Spacer()
-                    Text(modelSort == .price ? "Cost/Task ↑" : modelSort == .quality ? "Score ↓" : "Score/$ ↓")
+                    Text(modelSort == .price ? "Cost/Task ↓" : "Score ↓")
                 }.font(.footnote.weight(.medium)).foregroundStyle(.secondary).tint(Color.secondary).padding(.top,12)
                 if allModels || !modelTerm.isEmpty {
                     modelGroup(all,"Leaderboard")
@@ -331,12 +331,11 @@ enum RadarSheet: Identifiable {
         switch modelSort {
         case .price: return r.cost.map { String(format:"$%.2f",$0) } ?? "—"
         case .quality: return String(r.score)
-        case .value: return r.value.map { String(format:"%.1f",$0) } ?? "—"
         }
     }
     private func analysisSubtitle(_ p:Product) -> String {
-        guard let r = AnalysisBoard.result(p) else { return p.info + " · AA —" }
-        return r.mode + (modelSort == .quality ? (r.cost.map { String(format:" · $%.2f/task",$0) } ?? " · $—") : " · Score " + String(r.score))
+        guard let r = AnalysisBoard.result(p) else { return p.info + " · Нет оценки AA" }
+        return r.mode.replacingOccurrences(of:" · Default Fallback",with:"") + (modelSort == .quality ? (r.cost.map { String(format:" · $%.2f/task",$0) } ?? " · Цена не подтверждена") : " · Score " + String(r.score))
     }
     @AppStorage("referenceDemo.v1") private var referenceDemo = true
     @State private var showAllDiscovery = false
@@ -596,9 +595,9 @@ enum RadarSheet: Identifiable {
     }
     @State private var searchRevision = 0
     #if targetEnvironment(simulator)
-    @State private var query = ProcessInfo.processInfo.arguments.contains("-video") ? HFQuery(tasks: [.video]) : HFQuery(scale:HFScale(high:13))
+    @State private var query = ProcessInfo.processInfo.arguments.contains("-video") ? HFQuery(tasks: [.video]) : HFQuery.restore()
     #else
-    @State private var query = HFQuery(scale:HFScale(high:13))
+    @State private var query = HFQuery.restore()
     #endif
     @State private var liveHF = false
     private var hfLibrary: some View {
@@ -608,7 +607,7 @@ enum RadarSheet: Identifiable {
                 Button { filtersOpen = true } label: {
                     HStack {
                         Image(systemName:"desktopcomputer").foregroundStyle(.mint)
-                        Text(query.hardware + " · " + String(query.ram) + " GB").font(.headline)
+                        Text(query.displayName + " · " + String(query.ram) + " GB").font(.headline).lineLimit(1).minimumScaleFactor(0.7)
                         Spacer()
                         Text(String(max(0,query.ram-query.reserve)) + " GB доступно").font(.footnote).foregroundStyle(.secondary)
                     }.frame(minHeight:30).contentShape(Rectangle())
@@ -626,10 +625,11 @@ enum RadarSheet: Identifiable {
             }.scrollDismissesKeyboard(.immediately).refreshable { searchRevision += 1; await store.refresh(force:true) }
         }.padding(.horizontal,18)
         .sheet(isPresented:$filtersOpen) {
-            HFEditor(draft:query,sizeFirst:false) { newQuery in
+            HFEditor(draft:effectiveQuery,sizeFirst:false) { newQuery in
+                newQuery.persist()
                 query = newQuery
                 localOrder = newQuery.fit ? "Fit" : "Hot"
-                liveHF = true
+                liveHF = newQuery.scale != HFScale(high:13) || !newQuery.tags.isEmpty || !newQuery.tasks.isEmpty || newQuery.sort != "trendingScore"
                 localTab = "Models"
             }
         }
@@ -679,7 +679,7 @@ enum RadarSheet: Identifiable {
         }.overlay(alignment:.bottom) { Divider() }
     }
     @ViewBuilder private var localModels:some View {
-        let demo = referenceDemo && !liveHF && query.term.isEmpty && query.tasks.isEmpty && store.hfFavorites.filter({$0.type == "model"}).isEmpty
+        let demo = referenceDemo && query.scale == HFScale(high:13) && query.tags.isEmpty && query.sort == "trendingScore" && !liveHF && query.term.isEmpty && query.tasks.isEmpty && store.hfFavorites.filter({$0.type == "model"}).isEmpty
         if demo {
             let examples = localExamples
             localHeading("Favorites · Demo")
@@ -698,7 +698,7 @@ enum RadarSheet: Identifiable {
             }
             localHeading(localOrder + " · Hugging Face")
             HFMatches(query:effectiveQuery,sizeOrder:localOrder == "Size") { m in localLine(m,example:false) }.id(effectiveQuery).id(searchRevision)
-            if liveHF && referenceDemo && query.term.isEmpty { Button("Вернуть пример") { query = HFQuery(scale:HFScale(high:13)); liveHF = false; localOrder = "Hot" }.padding() }
+            if liveHF && referenceDemo && query.term.isEmpty && query.scale == HFScale(high:13) && query.tags.isEmpty && query.tasks.isEmpty && query.sort == "trendingScore" { Button("Вернуть пример") { liveHF = false; localOrder = "Hot" }.padding() }
         }
     }
     @ViewBuilder private var localSaved:some View {
@@ -760,7 +760,7 @@ enum RadarSheet: Identifiable {
             ArchitectureSettings()
             Section("Models · Artificial Analysis") {
                 Stepper("Минимальный Score: " + String(minimumScore),value:$minimumScore,in:0...100)
-                Text("Price: USD за задачу AA. Value: Score/$, расчётная величина. Снимок v5.1, 18.12.2026. Нет данных — не включается в топ выбранной метрики.").font(.caption)
+                Text("Quality — баллы AA. Price — USD за задачу. Снимок 01.01.2027, режим Medium — 18.12.2026. В каждой группе сначала показаны наибольшие значения.").font(.caption)
             }
             Section("Возврат скрытых") {
                 ForEach(store.products.filter { store.prefs.hidden.contains($0.id) }) { p in
@@ -846,14 +846,12 @@ struct ProductDetailView: View {
                     }
                 }
                 if product.kind == .model, let aa = AnalysisBoard.result(product) {
-                    Section("Artificial Analysis v5.1 · 18.12.26") {
+                    Section(aa.mode == "Medium" ? "Artificial Analysis · 18.12.26" : "Artificial Analysis · 01.01.27") {
                         LabeledContent("Score",value:String(aa.score))
                         LabeledContent("Reasoning",value:aa.mode)
                         LabeledContent("Cost / Task",value:aa.cost.map { String(format:"$%.2f",$0) } ?? "—")
-                        LabeledContent("Score / $",value:aa.value.map { String(format:"%.1f",$0) } ?? "—")
-                        LabeledContent("Time / Task",value:"Нет данных")
-                        LabeledContent("Tokens / Task",value:"Нет данных")
-                        Link("Источник AA ↗",destination:AnalysisBoard.source)
+                        if let minutes = aa.minutes { LabeledContent("Time / Task",value:String(format:"%.1f мин",minutes)) }
+                        Link("Источник AA ↗",destination:aa.source)
                     }
                 }
                 if product.kind == .model, let result = ArenaBoard.snapshot[product.name] {
@@ -1081,10 +1079,24 @@ private struct HFEditor: View {
                 List {
                     Section("Hardware · RAM / Size") {
                         Picker("Профиль",selection:$draft.hardware) {
-                            ForEach(["Mac M1","Lenovo","Custom"],id:\.self) { Text($0) }
-                        }.onChange(of:draft.hardware) { _, value in if value != "Custom" { draft.ram = 8 } }
-                        Stepper("RAM: " + String(draft.ram) + " GB",value:$draft.ram,in:4...128,step:4)
-                        Stepper("Резерв: " + String(draft.reserve) + " GB",value:$draft.reserve,in:0...16)
+                            ForEach([HFQuery.custom,"Mac M1","Lenovo"],id:\.self) { Text($0) }
+                        }.onChange(of:draft.hardware) { _, value in
+                            if value == HFQuery.custom {
+                                let term = draft.name
+                                draft = HFQuery.restore("local.custom58")
+                                draft.name = term
+                            } else {
+                                draft.ram = value == "Mac M1" ? 8 : 16
+                                draft.reserve = 3
+                            }
+                        }
+                        if draft.hardware == HFQuery.custom {
+                            TextField("Название устройства",text:$draft.profileName)
+                        }
+                        Stepper("RAM: " + String(draft.ram) + " GB",value:$draft.ram,in:2...512)
+                            .onChange(of:draft.ram) { _,ram in draft.reserve = min(draft.reserve,ram-1) }
+                        Stepper("Резерв: " + String(draft.reserve) + " GB",value:$draft.reserve,in:0...max(0,draft.ram-1))
+                        LabeledContent("Доступно для модели",value:String(max(0,draft.ram-draft.reserve)) + " GB")
                         Toggle("По оценке RAM",isOn:$draft.fit)
                     }
                     Section("Runtime / Format") {
@@ -1122,13 +1134,13 @@ private struct HFEditor: View {
                     }
                 }.listStyle(.plain).scrollDismissesKeyboard(.immediately)
                 Button { apply(draft); dismiss() } label: {
-                    Text("Применить").font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+                    Text(draft.hardware == HFQuery.custom ? "Сохранить профиль" : "Применить").font(.headline).frame(maxWidth: .infinity, minHeight: 34)
                 }.buttonStyle(.borderedProminent).tint(.mint).foregroundStyle(.black).padding(.horizontal)
             }
             .navigationTitle(sizeFirst ? "Размер" : "Фильтры").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Сбросить") { let name = draft.name; draft = HFQuery(name:name); term = "" } }
+                ToolbarItem(placement: .confirmationAction) { Button("Сбросить") { let name = draft.name; draft = HFQuery(name:name,scale:HFScale(high:13)); term = "" } }
             }
         }
     }

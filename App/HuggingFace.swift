@@ -176,7 +176,7 @@ struct HFClient {
     }
 }
 
-enum HFUse: String, CaseIterable {
+enum HFUse: String, CaseIterable, Codable {
     case any = "Назначение", text = "Текст", vision = "Зрение и текст", image = "Генерация изображений", edit = "Обработка изображений", video = "Видео", speech = "Распознавание речи", voice = "Синтез речи", audio = "Генерация аудио", embedding = "Эмбеддинги", similarity = "Сходство текстов", translation = "Перевод", classify = "Классификация текста", detection = "Поиск объектов"
     var tag: String? {
         switch self {
@@ -197,7 +197,7 @@ enum HFUse: String, CaseIterable {
         }
     }
 }
-struct HFScale: Hashable {
+struct HFScale: Hashable, Codable {
     static let stops = ["0","100M","250M","500M","750M","1B","1500M","2B","3B","4B","5B","6B","7B","8B","9B","10B","12B","14B","16B","20B","24B","27B","32B","40B","48B","64B","70B","100B","120B","200B","400B","700B","1000B","∞"]
     static let last = stops.count - 1
     var low = 0
@@ -222,14 +222,32 @@ struct HFScale: Hashable {
         else { high = max(low+1, min(Self.last,point)) }
     }
 }
-struct HFQuery: Hashable {
+struct HFQuery: Hashable, Codable {
+    static let custom = "Custom Profile"
+    var profileName = ""
+    var displayName:String {
+        let cleaned = profileName.trimmingCharacters(in:.whitespacesAndNewlines)
+        return hardware == Self.custom && !cleaned.isEmpty ? cleaned : hardware
+    }
+    static func restore(_ key:String = "local.active58", defaults:UserDefaults = .standard) -> HFQuery {
+        guard let data = defaults.data(forKey:key), let q = try? JSONDecoder().decode(Self.self,from:data) else { return HFQuery(scale:HFScale(high:13)) }
+        return q
+    }
+    func persist(defaults:UserDefaults = .standard) {
+        var q = self
+        q.name = ""
+        q.reserve = min(max(0,q.reserve),q.ram-1)
+        guard let data = try? JSONEncoder().encode(q) else { return }
+        defaults.set(data,forKey:"local.active58")
+        if hardware == Self.custom { defaults.set(data,forKey:"local.custom58") }
+    }
     var format = "All"
     var runtime = "All"
     var quant = "Q4"
     var ram = 8
     var reserve = 3
     var fit = false
-    var hardware = "Mac M1"
+    var hardware = "Custom Profile"
     var sort = "trendingScore"
     var toolCalling = false
     var reasoning = false

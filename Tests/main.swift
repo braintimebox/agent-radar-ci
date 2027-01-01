@@ -144,9 +144,9 @@ check(!ArchitectureBoard.full(hermes.id,missingArch), "Manual evidence is mandat
 let latestCatalog = AnalysisBoard.complete(ArchitectureBoard.complete(expanded))
 check(latestCatalog.contains { $0.name == "Rakazo" }, "Discovery independent of Eval")
 let prices = AnalysisBoard.sorted(latestCatalog.filter { $0.kind == .model },.price).compactMap { AnalysisBoard.metric($0,.price) }
-check(prices == prices.sorted() && prices.first == 0.09, "AA price ascending")
+check(prices == prices.sorted(by:>) && prices.first == 32.67 && prices.last == 0.0932, "AA price descending")
 let qualities = AnalysisBoard.sorted(latestCatalog.filter { $0.kind == .model },.quality).compactMap { AnalysisBoard.metric($0,.quality) }
-check(qualities == qualities.sorted(by:>) && qualities.first == 62, "AA quality descending")
+check(qualities == qualities.sorted(by:>) && qualities.first == 65, "AA quality descending")
 var modelPrefs = Preferences(); modelPrefs.pins = [Product.key("GPT-6.2 Sol",.model)]
 let aaTop = AnalysisBoard.sections(latestCatalog,modelPrefs,.price)
 check(aaTop.favorites.count == 1 && aaTop.top.allSatisfy { AnalysisBoard.metric($0,.price) != nil && !modelPrefs.pins.contains($0.id) }, "Known cost only, no duplicate favorites")
@@ -159,3 +159,18 @@ check(referencePrefs.pins == ["agent/dots","agent/grok bot","agent/hermes"], "A4
 let referenceDiscovery = ArchitectureBoard.discovery(ArchitectureBoard.complete([]))
 check(referenceDiscovery.prefix(6).map(\.name) == ["Rakazo","OpenHuman","Paperclip","Turnstone","Open Minis","Ox"], "Reference candidates in intended order")
 check(referenceDiscovery.allSatisfy{ !ArchitectureBoard.full($0.id,[:]) }, "No fictional architecture match")
+
+check(ModelSort.allCases == [.quality,.price],"Quality, Price only")
+check(AnalysisBoard.results.filter { $0.cost != nil }.count == 20,"AA verified costs")
+let profileDefaults = UserDefaults(suiteName:"profile-test-58")!
+profileDefaults.removePersistentDomain(forName:"profile-test-58")
+var custom58 = HFQuery.restore(defaults:profileDefaults)
+check(custom58.hardware == "Custom Profile","Custom profile default")
+custom58.profileName = "ASUS"; custom58.name = "transient"; custom58.ram = 16; custom58.reserve = 4; custom58.context = 16; custom58.quant = "Q5"
+custom58.persist(defaults:profileDefaults)
+let restored58 = HFQuery.restore(defaults:profileDefaults)
+check(restored58.displayName == "ASUS" && restored58.name.isEmpty && restored58.ram-restored58.reserve == 12 && restored58.context == 16 && restored58.quant == "Q5","Profile persistence")
+custom58.hardware = "Mac M1"; custom58.persist(defaults:profileDefaults)
+check(HFQuery.restore("local.custom58",defaults:profileDefaults).displayName == "ASUS","Custom retained after preset")
+profileDefaults.removePersistentDomain(forName:"profile-test-58")
+print("4.8.3 profile and ranking tests passed")

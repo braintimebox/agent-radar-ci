@@ -368,7 +368,7 @@ enum ArchitectureBoard {
     }
 }
 
-enum ModelSort: String, CaseIterable { case price = "Price", quality = "Quality", value = "Value" }
+enum ModelSort: String, CaseIterable { case quality = "Quality", price = "Price" }
 struct AnalysisBoard {
     struct Result {
         let name: String
@@ -376,24 +376,37 @@ struct AnalysisBoard {
         let score: Int
         let cost: Double?
         var id: String { Product.key(name,.model) }
-        var value: Double? { cost.flatMap { $0 > 0 ? Double(score)/$0 : nil } }
+        var minutes: Double? = nil
+        var source:URL {
+            if name == "Claude Opus 5.5" { return URL(string:"https://artificialanalysis.ai/models/claude-opus-5-5")! }
+            if name == "Claude Sonnet 5.5" { return URL(string:"https://artificialanalysis.ai/models/claude-sonnet-5-5")! }
+            if mode == "Medium" { return URL(string:"https://artificialanalysis.ai/articles/artificial-analysis-intelligence-index-v5-1")! }
+            return AnalysisBoard.source
+        }
     }
-    static let source = URL(string:"https://artificialanalysis.ai/articles/artificial-analysis-intelligence-index-v5-1")!
+    static let source = URL(string:"https://artificialanalysis.ai/leaderboards/models")!
     static let results: [Result] = [
-        .init(name:"Muse Ember 1.1",mode:"Max",score:37,cost:0.09),
-        .init(name:"GPT-6.2 Sol",mode:"Max",score:54,cost:1.14),
-        .init(name:"Claude Fable 5.2 · Medium",mode:"Medium",score:54,cost:4.61),
-        .init(name:"GLM-5.4",mode:"Max",score:37,cost:6.62),
-        .init(name:"Gemini 4 Neon",mode:"xHigh",score:59,cost:7.52),
-        .init(name:"GPT-6.3 Astra · Max",mode:"Max",score:61,cost:8.06),
-        .init(name:"Claude Fable 5.2",mode:"Max",score:62,cost:32.63),
-        .init(name:"Claude Opus 5.5",mode:"Max",score:55,cost:nil),
-        .init(name:"Gemini 4 Carbon",mode:"High",score:55,cost:nil),
-        .init(name:"Kimi K3.1 Pro",mode:"Не уточнён",score:43,cost:nil),
-        .init(name:"DeepSeek V4.1 Flash",mode:"1214 · Max",score:38,cost:nil),
-        .init(name:"Mistral 5 Flash",mode:"Max",score:37,cost:nil),
-        .init(name:"Amazon Ergo",mode:"Не уточнён",score:35,cost:nil),
-        .init(name:"GPT-6.3 Astra",mode:"Medium",score:54,cost:nil)
+        .init(name:"Muse Ember 1.1",mode:"Max",score:37,cost:0.0932,minutes:6.8),
+        .init(name:"GPT-6.2 Sol",mode:"Max",score:54,cost:1.14,minutes:9.5),
+        .init(name:"Claude Fable 5.2 · Medium",mode:"Medium",score:54,cost:4.61,minutes:nil),
+        .init(name:"GLM-5.4",mode:"Max",score:37,cost:9.25,minutes:13.4),
+        .init(name:"Gemini 4 Neon",mode:"xHigh",score:59,cost:10.79,minutes:22.9),
+        .init(name:"GPT-6.3 Astra · Max",mode:"Max",score:61,cost:9.33,minutes:19.2),
+        .init(name:"Claude Fable 5.2",mode:"Max · Default Fallback",score:62,cost:32.67,minutes:51.7),
+        .init(name:"Claude Opus 5.5",mode:"Max · Default Fallback",score:55,cost:12.22,minutes:28.1),
+        .init(name:"Gemini 4 Carbon",mode:"High",score:55,cost:8.74,minutes:29),
+        .init(name:"Kimi K3.1 Pro",mode:"Max",score:43,cost:4.55,minutes:35.6),
+        .init(name:"DeepSeek V4.1 Flash",mode:"1214 · Max",score:40,cost:1.17,minutes:21.8),
+        .init(name:"Mistral 5 Flash",mode:"Max",score:37,cost:0.97,minutes:10),
+        .init(name:"Amazon Ergo",mode:"Standard",score:35,cost:2.15,minutes:9.9),
+        .init(name:"GPT-6.3 Astra",mode:"Medium",score:54,cost:nil,minutes:nil),
+        .init(name:"Claude Sonnet 5.5",mode:"Max · Default Fallback",score:52,cost:12.24,minutes:36.1),
+        .init(name:"Claude Sonnet 5.6",mode:"Max · Default Fallback",score:59,cost:7.96,minutes:22.5),
+        .init(name:"Gemini Helium",mode:"xHigh",score:55,cost:3.78,minutes:12.2),
+        .init(name:"Claude Opus 5.6 · Max",mode:"Max · Default Fallback",score:65,cost:11.54,minutes:27.3),
+        .init(name:"GPT-6.1 Terra · Max",mode:"Max",score:47,cost:1.08,minutes:15.5),
+        .init(name:"GPT-6 Luna · Max",mode:"Max",score:24,cost:0.27,minutes:10.6),
+        .init(name:"Claude Haiku 5.5 · Max",mode:"Max",score:34,cost:2.28,minutes:18.4),
     ]
     static let index = Dictionary(uniqueKeysWithValues: results.map { ($0.id,$0) })
     static func result(_ p:Product) -> Result? { index[p.id] }
@@ -405,12 +418,12 @@ struct AnalysisBoard {
     }
     static func metric(_ p:Product, _ sort:ModelSort) -> Double? {
         guard let r = result(p) else { return nil }
-        switch sort { case .price: return r.cost; case .quality: return Double(r.score); case .value: return r.value }
+        switch sort { case .price: return r.cost; case .quality: return Double(r.score) }
     }
     static func sorted(_ products:[Product], _ sort:ModelSort) -> [Product] {
         products.sorted { a,b in
             let x = metric(a,sort), y = metric(b,sort)
-            if let x, let y, x != y { return sort == .price ? x < y : x > y }
+            if let x, let y, x != y { return x > y }
             if (x != nil) != (y != nil) { return x != nil }
             return a.id < b.id
         }
