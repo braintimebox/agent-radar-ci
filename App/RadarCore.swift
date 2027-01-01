@@ -253,3 +253,62 @@ extension ArenaBoard {
         return (favorites, Array(top.prefix(10 - favorites.count)))
     }
 }
+
+enum Need: String, CaseIterable {
+    case ios = "Приложение iOS", chat = "Единый чат", auto = "Автоделегирование"
+    case manual = "Ручной выбор исполнителя", backup = "Перенос памяти и навыков"
+    case skills = "Изменение своих навыков", learn = "Сравнение методов и откат"
+    case open = "Открытое ядро", byok = "Свой API-ключ", local = "Без своего сервера"
+    case desktop = "Чат на компьютере", ram = "RAM до 500 МБ"
+    var initial: Int {
+        switch self {
+        case .ios,.chat,.auto,.backup,.manual: return 3
+        case .skills,.learn,.open,.byok: return 2
+        case .ram: return 0
+        default: return 1
+        }
+    }
+}
+struct AgentFit: Identifiable {
+    let product: Product
+    var id: String { product.id }
+    static let sources = ["agent/hermes":"6807440627","agent/open minis":"6759188481","agent/ox":"6802224502"]
+    static let extra = ["Open Minis","Ox"].map { Product(id: Product.key($0,.agent), name:$0,kind:.agent,info:"iOS",evals:[]) }
+    static let facts: [String:[Need:Int]] = [
+        "agent/hermes":[.ios:1,.chat:1,.auto:1,.backup:1,.open:1,.byok:1,.skills:1,.desktop:1,.local:-1],
+        "agent/open minis":[.ios:1,.chat:1,.auto:1,.backup:1,.open:1,.byok:1,.local:1],
+        "agent/ox":[.ios:1,.chat:1,.open:1,.byok:1,.local:1]
+    ]
+    var stage = 0
+    var missing = [Need]()
+    var denied = [Need]()
+    var confirmed = 0
+    var total = 0
+    var points = 0
+    var group: Int { !denied.isEmpty ? 2 : (!missing.isEmpty || stage == 0 ? 1 : 0) }
+    static func fact(_ id:String, _ key:Need, _ values:[String:Int]) -> Int {
+        values[id + "/" + key.rawValue] ?? facts[id]?[key] ?? 0
+    }
+    init(_ p:Product, _ values:[String:Int]) {
+        product = p
+        stage = values[p.id + "/stage"] ?? (Self.sources[p.id] == nil ? 0 : 1)
+        for key in Need.allCases {
+            let priority = values[key.rawValue] ?? key.initial
+            guard priority > 0 else { continue }
+            total += 1
+            let status = Self.fact(p.id,key,values)
+            if status == 1 { confirmed += 1; points += priority }
+            else if priority == 3 {
+                if status < 0 { denied.append(key) } else { missing.append(key) }
+            }
+        }
+    }
+    static func ranked(_ items:[Product], _ values:[String:Int]) -> [AgentFit] {
+        items.map { AgentFit($0,values) }.filter { $0.stage != 2 || values["beta"] == 1 }.sorted {
+            if $0.group != $1.group { return $0.group < $1.group }
+            if $0.stage != $1.stage { return $0.stage == 1 || ($0.stage == 2 && $1.stage == 0) }
+            if $0.points != $1.points { return $0.points > $1.points }
+            return $0.id < $1.id
+        }
+    }
+}

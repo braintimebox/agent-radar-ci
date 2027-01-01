@@ -123,3 +123,14 @@ let videoURLs = try HFQuery(name:"demo",tasks:[.video,.text]).urls()
 check(videoURLs.allSatisfy { $0.absoluteString.contains("sort=trendingScore") && $0.absoluteString.contains("direction=-1") }, "Search and tasks keep Hot order")
 let trending = try JSONDecoder().decode([HFTrendingModel].self, from: Data(#"[{"id":"a","trendingScore":1},{"id":"b","trendingScore":42},{"id":"a","trendingScore":2}]"#.utf8))
 check(HFTrendingModel.mergeHot(trending).map(\.id) == ["b","a"], "Merge by trend without repeats")
+
+let miniFit = AgentFit.extra[0]
+check(AgentFit(hermes,[Need.manual.rawValue:1]).group == 0, "Default mandatory evidence")
+let strictFit = [Need.manual.rawValue:3]
+check(AgentFit(hermes,strictFit).group == 1, "Delegation does not establish manual mode")
+check(AgentFit(hermes,[Need.local.rawValue:3]).group == 2, "Required local execution excludes server")
+check(AgentFit(miniFit,[Need.learn.rawValue:3]).group == 1, "Skills do not imply verified adaptation")
+let previewFit = [miniFit.id+"/stage":2]
+check(AgentFit.ranked([miniFit],previewFit).isEmpty, "Hide beta")
+check(AgentFit.ranked([miniFit],previewFit.merging(["beta":1]) { a,_ in a }).count == 1, "Show beta")
+check(AgentFit.ranked([miniFit,hermes],[:]).first?.id == hermes.id, "Weighted preference")

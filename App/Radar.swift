@@ -35,7 +35,7 @@ import Observation
         let data = Bundle.main.url(forResource: "catalog", withExtension: "json").flatMap { try? Data(contentsOf: $0) }
         let rows = data.flatMap { try? JSONDecoder().decode([LegacyItem].self, from: $0) }
         catalogLoaded = rows != nil
-        base = ArenaBoard.complete(Product.catalog(rows ?? []))
+        base = ArenaBoard.complete(Product.catalog(rows ?? [])) + AgentFit.extra
         prefs = DiskStore.load(Preferences.self, Self.prefsKey) ?? Preferences.migrate(UserDefaults.standard.data(forKey: "preferences.v1"))
         prefs.normalizeBenchmark()
         prefs.removeLegacySeed()
@@ -167,6 +167,7 @@ enum RadarSheet: Identifiable {
     @State private var tab = RadarTab.agents
     #endif
     @State private var sheet: RadarSheet?
+    @AppStorage("agentDiscovery.v1") private var discovery = true
     @AppStorage("personalMetric.v1") private var personalMetric = 0
     @State private var hfFilter = "All"
     @Environment(\.scenePhase) private var scenePhase
@@ -179,7 +180,12 @@ enum RadarSheet: Identifiable {
                             VStack(spacing: 10) {
                                 header(t)
                                 switch t {
-                                case .agents: rating(models: false)
+                                case .agents:
+                                    Picker("Агенты", selection: $discovery) {
+                                        Text("Для меня").tag(true)
+                                        Text("Рейтинг").tag(false)
+                                    }.pickerStyle(.segmented).padding(.horizontal, 16)
+                                    if discovery { DiscoveryView(store: store) } else { rating(models: false) }
                                 case .models: modelBoard
                                 case .localAI: hfLibrary
                                 }
