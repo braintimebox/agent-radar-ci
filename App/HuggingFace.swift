@@ -59,6 +59,9 @@ struct HFTrendingModel: Codable, Identifiable {
     struct Counts: Codable { let total: Int? }
     var safetensors: Counts? = nil
     var trendingScore: Double? = nil
+    var tags: [String]? = nil
+    var library_name: String? = nil
+    var createdAt: String? = nil
     static func mergeHot(_ input: [HFTrendingModel]) -> [HFTrendingModel] {
         var seen = Set<String>()
         return input.sorted { ($0.trendingScore ?? -1) > ($1.trendingScore ?? -1) }.filter { seen.insert($0.id).inserted }
@@ -220,6 +223,46 @@ struct HFScale: Hashable {
     }
 }
 struct HFQuery: Hashable {
+    var format = "All"
+    var runtime = "All"
+    var quant = "Q4"
+    var ram = 8
+    var reserve = 3
+    var fit = false
+    var hardware = "Mac M1"
+    var sort = "trendingScore"
+    var toolCalling = false
+    var reasoning = false
+    var context = 8
+    var tags: [String] {
+        var result: [String] = []
+        if format != "All" { result.append(format.lowercased()) }
+        if runtime == "MLX" && !result.contains("mlx") { result.append("mlx") }
+        if runtime == "ONNX" && !result.contains("onnx") { result.append("onnx") }
+        if ["Ollama","llama.cpp","LM Studio"].contains(runtime) && !result.contains("gguf") { result.append("gguf") }
+        if toolCalling { result.append("tool-use") }
+        if reasoning { result.append("reasoning") }
+        return result
+    }
+    func estimate(_ m:HFTrendingModel) -> Double? {
+        guard let n = m.safetensors?.total, n > 0 else { return nil }
+        let bits = ["Q2":2.0,"Q3":3,"Q4":4,"Q5":5,"Q6":6,"Q8":8,"FP16":16][quant] ?? 4
+        // Weight estimate + approximate runtime overhead. KV cache is architecture dependent.
+        return Double(n)*bits/8/1_000_000_000*1.15 + 0.8
+    }
+    func includes(_ m:HFTrendingModel) -> Bool {
+        guard fit else { return true }
+        return estimate(m).map { $0 <= Double(max(0,ram-reserve)) } ?? false
+    }
+    func ordered(_ models:[HFTrendingModel]) -> [HFTrendingModel] {
+        var seen = Set<String>()
+        return models.filter { seen.insert($0.id).inserted }.sorted {
+            if sort == "downloads" { return ($0.downloads ?? -1) > ($1.downloads ?? -1) }
+            if sort == "createdAt" { return ($0.createdAt ?? "") > ($1.createdAt ?? "") }
+            return ($0.trendingScore ?? -1) > ($1.trendingScore ?? -1)
+        }
+    }
+
     var name = ""
     var tasks: Set<HFUse> = []
     var scale = HFScale.any
@@ -232,15 +275,16 @@ struct HFQuery: Hashable {
         return try options.map { try url(use: $0) }
     }
     var term: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var active: Bool { !term.isEmpty || !tasks.isEmpty || scale != .any }
+    var active: Bool { !term.isEmpty || !tasks.isEmpty || scale != .any || !tags.isEmpty || fit || sort != "trendingScore" }
     func url(use: HFUse = .any) throws -> URL {
         var items = [URLQueryItem(name: "limit", value: "30")]
         if !term.isEmpty { items.append(.init(name: "search", value: term)) }
-        items.append(.init(name: "sort", value: "trendingScore"))
+        items.append(.init(name: "sort", value: sort))
         items.append(.init(name: "direction", value: "-1"))
         if let tag = use.tag { items.append(.init(name: "pipeline_tag", value: tag)) }
         if let range = scale.bounds { items.append(.init(name: "num_parameters", value: range)) }
-        for field in ["pipeline_tag", "safetensors", "likes", "trendingScore"] {
+        for tag in tags { items.append(.init(name: "filter", value:tag)) }
+        for field in ["pipeline_tag", "safetensors", "likes", "trendingScore", "downloads", "createdAt", "tags", "library_name"] {
             items.append(.init(name: "expand", value: field))
         }
         var c = URLComponents(url: try HFClient().endpoint("models", query: items), resolvingAgainstBaseURL: false)!

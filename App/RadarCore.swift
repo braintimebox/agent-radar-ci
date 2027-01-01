@@ -312,3 +312,105 @@ struct AgentFit: Identifiable {
         }
     }
 }
+
+enum ArchitectureCriterion: String, CaseIterable {
+    case entry = "Единая точка входа"
+    case delegation = "Автоделегирование"
+    case manual = "Ручной режим той же структуры"
+    case shared = "Общие цели, память и компетенции"
+    case recovery = "Автономное выполнение и восстановление"
+    case evolution = "Сравнение и развитие компетенций"
+}
+enum ArchitectureBoard {
+    static func profile(_ values: [String:Int]) -> [ArchitectureCriterion] {
+        ArchitectureCriterion.allCases.filter { values["arch/profile/" + $0.rawValue] != -1 }
+    }
+    static func key(_ id: String, _ requirement: ArchitectureCriterion) -> String { "arch/" + id + "/" + requirement.rawValue }
+    static func full(_ id: String, _ values: [String:Int]) -> Bool {
+        let requirements = profile(values)
+        return !requirements.isEmpty && requirements.allSatisfy { values[key(id,$0)] == 1 }
+    }
+    static func count(_ id: String, _ values: [String:Int]) -> Int {
+        profile(values).filter { values[key(id,$0)] == 1 }.count
+    }
+    static let candidates: [(String,String)] = [
+        ("Rakazo","Bots · Routines"), ("OpenHuman","Rust · Agent harness"),
+        ("Paperclip","Оркестрация · кандидат"), ("Turnstone","Кандидат"),
+        ("Open Minis","iOS"), ("Ox","iOS")
+    ]
+    static let urls = [
+        "agent/rakazo":"https://rakazo.com/docs/",
+        "agent/openhuman":"https://tinyhumans.ai/openhuman",
+        "agent/hermes":"https://hermesagent.com/docs/user-guide/mobile",
+        "agent/open minis":"https://apps.apple.com/app/id6759188481",
+        "agent/ox":"https://openox.ai/"
+    ]
+    static func complete(_ products: [Product]) -> [Product] {
+        let ids = Set(products.map(\.id))
+        return products + candidates.compactMap { name,info in
+            let id = Product.key(name,.agent)
+            return ids.contains(id) ? nil : Product(id:id,name:name,kind:.agent,info:info,evals:[])
+        }
+    }
+    static func visible(_ p:Product, values:[String:Int]) -> Bool {
+        // Hide known beta by default. Keep unknown products discoverable; strict stable is optional.
+        let stage = values[p.id + "/stage"] ?? (AgentFit.sources[p.id] == nil ? 0 : 1)
+        if values["stableOnly"] == 1 { return values["maturity/" + p.id] == 1 }
+        return (stage != 2 && values["maturity/" + p.id] != 2) || values["beta"] == 1
+    }
+}
+
+enum ModelSort: String, CaseIterable { case price = "Price", quality = "Quality", value = "Value" }
+struct AnalysisBoard {
+    struct Result {
+        let name: String
+        let mode: String
+        let score: Int
+        let cost: Double?
+        var id: String { Product.key(name,.model) }
+        var value: Double? { cost.flatMap { $0 > 0 ? Double(score)/$0 : nil } }
+    }
+    static let source = URL(string:"https://artificialanalysis.ai/articles/artificial-analysis-intelligence-index-v5-1")!
+    static let results: [Result] = [
+        .init(name:"Muse Ember 1.1",mode:"Max",score:37,cost:0.09),
+        .init(name:"GPT-6.2 Sol",mode:"Max",score:54,cost:1.14),
+        .init(name:"Claude Fable 5.2 · Medium",mode:"Medium",score:54,cost:4.61),
+        .init(name:"GLM-5.4",mode:"Max",score:37,cost:6.62),
+        .init(name:"Gemini 4 Neon",mode:"xHigh",score:59,cost:7.52),
+        .init(name:"GPT-6.3 Astra · Max",mode:"Max",score:61,cost:8.06),
+        .init(name:"Claude Fable 5.2",mode:"Max",score:62,cost:32.63),
+        .init(name:"Claude Opus 5.5",mode:"Max",score:55,cost:nil),
+        .init(name:"Gemini 4 Carbon",mode:"High",score:55,cost:nil),
+        .init(name:"Kimi K3.1 Pro",mode:"Не уточнён",score:43,cost:nil),
+        .init(name:"DeepSeek V4.1 Flash",mode:"1214 · Max",score:38,cost:nil),
+        .init(name:"Mistral 5 Flash",mode:"Max",score:37,cost:nil),
+        .init(name:"Amazon Ergo",mode:"Не уточнён",score:35,cost:nil),
+        .init(name:"GPT-6.3 Astra",mode:"Medium",score:54,cost:nil)
+    ]
+    static let index = Dictionary(uniqueKeysWithValues: results.map { ($0.id,$0) })
+    static func result(_ p:Product) -> Result? { index[p.id] }
+    static func complete(_ products:[Product]) -> [Product] {
+        let ids = Set(products.map(\.id))
+        return products + results.filter { !ids.contains($0.id) }.map {
+            Product(id:$0.id,name:$0.name,kind:.model,info:$0.mode,evals:[])
+        }
+    }
+    static func metric(_ p:Product, _ sort:ModelSort) -> Double? {
+        guard let r = result(p) else { return nil }
+        switch sort { case .price: return r.cost; case .quality: return Double(r.score); case .value: return r.value }
+    }
+    static func sorted(_ products:[Product], _ sort:ModelSort) -> [Product] {
+        products.sorted { a,b in
+            let x = metric(a,sort), y = metric(b,sort)
+            if let x, let y, x != y { return sort == .price ? x < y : x > y }
+            if (x != nil) != (y != nil) { return x != nil }
+            return a.id < b.id
+        }
+    }
+    static func sections(_ products:[Product], _ prefs:Preferences, _ sort:ModelSort, minScore:Int = 0) -> (favorites:[Product],top:[Product]) {
+        let eligible = sorted(products.filter { $0.kind == .model && !prefs.hidden.contains($0.id) && (minScore == 0 || (result($0)?.score ?? -1) >= minScore) },sort)
+        let favorites = Array(eligible.filter { prefs.pins.contains($0.id) }.prefix(3))
+        let top = eligible.filter { !prefs.pins.contains($0.id) && metric($0,sort) != nil }
+        return (favorites,Array(top.prefix(10-favorites.count)))
+    }
+}

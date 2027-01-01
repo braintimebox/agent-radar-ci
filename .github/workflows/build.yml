@@ -1,4 +1,4 @@
-name: Agent Radar IPA A4.3.6
+name: Agent Radar IPA A4.8
 on:
   push:
     branches: [main]
@@ -17,7 +17,7 @@ jobs:
       - run: bash build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: AgentRadar-A4.3.6
+          name: AgentRadar-A4.8
           path: |
             AgentRadar.ipa
             AgentRadar.ipa.sha256

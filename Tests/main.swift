@@ -134,3 +134,23 @@ let previewFit = [miniFit.id+"/stage":2]
 check(AgentFit.ranked([miniFit],previewFit).isEmpty, "Hide beta")
 check(AgentFit.ranked([miniFit],previewFit.merging(["beta":1]) { a,_ in a }).count == 1, "Show beta")
 check(AgentFit.ranked([miniFit,hermes],[:]).first?.id == hermes.id, "Weighted preference")
+
+check(!ArchitectureBoard.full(hermes.id,[:]), "No architecture match without evidence")
+let archValues = Dictionary(uniqueKeysWithValues: ArchitectureCriterion.allCases.map { (ArchitectureBoard.key(hermes.id,$0),1) })
+check(ArchitectureBoard.full(hermes.id,archValues), "All criteria needed")
+var missingArch = archValues
+missingArch[ArchitectureBoard.key(hermes.id,.manual)] = 0
+check(!ArchitectureBoard.full(hermes.id,missingArch), "Manual evidence is mandatory")
+let latestCatalog = AnalysisBoard.complete(ArchitectureBoard.complete(expanded))
+check(latestCatalog.contains { $0.name == "Rakazo" }, "Discovery independent of Eval")
+let prices = AnalysisBoard.sorted(latestCatalog.filter { $0.kind == .model },.price).compactMap { AnalysisBoard.metric($0,.price) }
+check(prices == prices.sorted() && prices.first == 0.09, "AA price ascending")
+let qualities = AnalysisBoard.sorted(latestCatalog.filter { $0.kind == .model },.quality).compactMap { AnalysisBoard.metric($0,.quality) }
+check(qualities == qualities.sorted(by:>) && qualities.first == 62, "AA quality descending")
+var modelPrefs = Preferences(); modelPrefs.pins = [Product.key("GPT-6.2 Sol",.model)]
+let aaTop = AnalysisBoard.sections(latestCatalog,modelPrefs,.price)
+check(aaTop.favorites.count == 1 && aaTop.top.allSatisfy { AnalysisBoard.metric($0,.price) != nil && !modelPrefs.pins.contains($0.id) }, "Known cost only, no duplicate favorites")
+var advancedHF = HFQuery()
+advancedHF.format = "GGUF"; advancedHF.runtime = "llama.cpp"; advancedHF.toolCalling = true; advancedHF.sort = "downloads"
+let advancedURL = try advancedHF.urls()[0].absoluteString
+check(advancedURL.contains("filter=gguf") && advancedURL.contains("filter=tool-use") && advancedURL.contains("sort=downloads"), "Advanced HF URL parameters")

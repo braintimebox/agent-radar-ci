@@ -25,6 +25,21 @@ import Observation
     var prefs: Preferences
     var snapshot: HFSnapshot?
     var hot: HFHotSnapshot?
+    var monitor = DiskStore.load(RadarMonitorSnapshot.self,"radar-monitor.v1.json")
+    var monitorBusy = false
+    var monitorError: String?
+    var monitorAttempt: Date?
+    func refreshMonitor(force:Bool = false) async {
+        guard !monitorBusy else { return }
+        if !force, let date = monitorAttempt ?? monitor?.date, Date().timeIntervalSince(date) < 86400 { return }
+        monitorBusy = true; monitorAttempt = Date(); monitorError = nil
+        defer { monitorBusy = false }
+        do {
+            let result = try await RadarMonitor.refresh(monitor)
+            try DiskStore.save(result,"radar-monitor.v1.json")
+            monitor = result
+        } catch { monitorError = "Discovery недоступен. Сохранён последний каталог." }
+    }
     var hotLoading = false
     var hotError: String?
     var hotRetry: Date?
@@ -35,7 +50,7 @@ import Observation
         let data = Bundle.main.url(forResource: "catalog", withExtension: "json").flatMap { try? Data(contentsOf: $0) }
         let rows = data.flatMap { try? JSONDecoder().decode([LegacyItem].self, from: $0) }
         catalogLoaded = rows != nil
-        base = ArenaBoard.complete(Product.catalog(rows ?? [])) + AgentFit.extra
+        base = AnalysisBoard.complete(ArchitectureBoard.complete(ArenaBoard.complete(Product.catalog(rows ?? []))))
         prefs = DiskStore.load(Preferences.self, Self.prefsKey) ?? Preferences.migrate(UserDefaults.standard.data(forKey: "preferences.v1"))
         prefs.normalizeBenchmark()
         prefs.removeLegacySeed()
@@ -167,7 +182,10 @@ enum RadarSheet: Identifiable {
     @State private var tab = RadarTab.agents
     #endif
     @State private var sheet: RadarSheet?
-    @AppStorage("agentDiscovery.v1") private var discovery = true
+    @AppStorage("fit.preferences.v1") private var fitData = Data()
+    @AppStorage("modelSort.v1") private var modelSort = ModelSort.price
+    @AppStorage("aa.minScore.v1") private var minimumScore = 0
+    private var fitValues: [String:Int] { (try? JSONDecoder().decode([String:Int].self,from:fitData)) ?? [:] }
     @AppStorage("personalMetric.v1") private var personalMetric = 0
     @State private var hfFilter = "All"
     @Environment(\.scenePhase) private var scenePhase
@@ -180,12 +198,7 @@ enum RadarSheet: Identifiable {
                             VStack(spacing: 10) {
                                 header(t)
                                 switch t {
-                                case .agents:
-                                    Picker("Агенты", selection: $discovery) {
-                                        Text("Для меня").tag(true)
-                                        Text("Рейтинг").tag(false)
-                                    }.pickerStyle(.segmented).padding(.horizontal, 16)
-                                    if discovery { DiscoveryView(store: store) } else { rating(models: false) }
+                                case .agents: rating(models: false)
                                 case .models: modelBoard
                                 case .localAI: hfLibrary
                                 }
@@ -220,6 +233,7 @@ enum RadarSheet: Identifiable {
             }
         }
         .task { await store.refresh() }
+        .task { await store.refreshMonitor() }
         .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await store.refresh() } } }
     }
     private func header(_ t: RadarTab) -> some View {
@@ -257,24 +271,27 @@ enum RadarSheet: Identifiable {
                     }
                 }
                 Spacer()
-                Link("Eval ↗", destination: Benchmark.models.url).font(.subheadline.weight(.semibold))
+                Link("Eval ↗", destination: AnalysisBoard.source).font(.subheadline.weight(.semibold))
             }
             HStack {
-                Text(allModels ? "Каталог моделей" : "Agent Arena · 28.12.26")
+                Text("AA v5.1 · 18.12.26")
                 Spacer()
                 Button { sheet = .favorites } label: { Label("Избранное", systemImage: "star") }
             }.font(.caption).foregroundStyle(.secondary)
+            Picker("Показатель",selection:$modelSort) {
+                ForEach(ModelSort.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented)
             if allModels {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(store.models) { p in
-                            modelLine(p, rank: ArenaBoard.rank(p)).padding(.vertical, 4)
+                        ForEach(AnalysisBoard.sorted(store.models.filter { minimumScore == 0 || (AnalysisBoard.result($0)?.score ?? -1) >= minimumScore },modelSort)) { p in
+                            modelLine(p, rank: nil).padding(.vertical, 4)
                             Divider()
                         }
                     }
                 }
             } else {
-                let groups = ArenaBoard.sections(store.products, store.prefs)
+                let groups = AnalysisBoard.sections(store.products, store.prefs, modelSort,minScore:minimumScore)
                 let shown = groups.favorites + groups.top
                 if shown.isEmpty {
                     ContentUnavailableView("Все модели скрыты", systemImage: "eye.slash", description: Text("Вернуть модели можно в настройках."))
@@ -284,7 +301,7 @@ enum RadarSheet: Identifiable {
                         let rowHeight = min(58, max(1, (geo.size.height - CGFloat(titles * 23) - 6) / 10))
                         VStack(spacing: 0) {
                             modelGroup(groups.favorites, title: "★  Избранное", pinned: true, height: rowHeight)
-                            modelGroup(groups.top, title: "Топ Agent Arena", pinned: false, height: rowHeight)
+                            modelGroup(groups.top, title: "Топ · " + modelSort.rawValue, pinned: false, height: rowHeight)
                         }
                     }
                     if shown.contains(where: { $0.name == "Gemini Helium" }) {
@@ -302,7 +319,7 @@ enum RadarSheet: Identifiable {
                 Text(String(items.count)).foregroundStyle(.secondary)
             }.font(.caption).frame(height: 23)
             ForEach(items) { p in
-                modelLine(p, rank: ArenaBoard.rank(p))
+                modelLine(p, rank: nil)
                     .frame(height: height)
                     .overlay(alignment: .bottom) { Divider() }
             }
@@ -312,16 +329,15 @@ enum RadarSheet: Identifiable {
         HStack(spacing: 0) {
             Button { sheet = .detail(p.id) } label: {
                 HStack(spacing: 8) {
-                    Text(rank.map { String($0) } ?? "–").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).frame(width: 21)
                     BrandMark(name: p.name, fallback: "cpu", size: 31)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(p.name.replacingOccurrences(of: " · Max", with: "")).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.74)
-                        Text(p.info + (p.name == "Gemini Helium" ? "¹" : "")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(analysisSubtitle(p)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 3)
-                    Text(ArenaBoard.score(p).map { String($0) } ?? "—")
+                    Text(analysisText(p))
                         .font(.headline.weight(.semibold)).monospacedDigit().fixedSize()
-                        .accessibilityLabel("Индекс " + (ArenaBoard.score(p).map { String($0) } ?? "неизвестен"))
+                        .accessibilityLabel(modelSort.rawValue + " " + analysisText(p))
                 }.frame(maxHeight: .infinity).contentShape(Rectangle())
             }.buttonStyle(.plain)
             Button { store.pin(p) } label: {
@@ -331,10 +347,22 @@ enum RadarSheet: Identifiable {
             }.buttonStyle(.plain).accessibilityLabel("Избранное " + p.name)
         }
     }
+    private func analysisText(_ p:Product) -> String {
+        guard let r = AnalysisBoard.result(p) else { return "—" }
+        switch modelSort {
+        case .price: return r.cost.map { String(format:"$%.2f",$0) } ?? "—"
+        case .quality: return String(r.score)
+        case .value: return r.value.map { String(format:"%.1f",$0) } ?? "—"
+        }
+    }
+    private func analysisSubtitle(_ p:Product) -> String {
+        guard let r = AnalysisBoard.result(p) else { return p.info + " · AA —" }
+        return r.mode + (modelSort == .quality ? (r.cost.map { String(format:" · $%.2f/task",$0) } ?? " · $—") : " · Score " + String(r.score))
+    }
     private func rating(models: Bool) -> some View {
         let benchmark = models ? Benchmark.models : store.prefs.benchmark
         let metric = !models && benchmark == .personal ? personalMetric : 0
-        let rows = models ? store.models : Ranking.agents(store.products, store.prefs, metric: metric)
+        let rows = models ? store.models : Ranking.agents(store.products, store.prefs, metric: metric).filter { ArchitectureBoard.visible($0, values: fitValues) }
         let active = models || store.prefs.personal || store.prefs.coding
         return VStack(spacing: 10) {
             HStack(alignment: .center) {
@@ -376,26 +404,59 @@ enum RadarSheet: Identifiable {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach([true, false], id: \.self) { pinned in
-                            let sectionRows = rows.filter { store.prefs.pins.contains($0.id) == pinned }
-                            if !sectionRows.isEmpty {
-                                HStack {
-                                    Text(pinned ? "★  Избранное" : "Остальные")
-                                        .foregroundStyle(pinned ? Color.yellow : Color.secondary)
-                                    Spacer()
-                                    Text(String(sectionRows.count)).foregroundStyle(.secondary)
-                                }.font(.caption).padding(.vertical, 10)
-                                ForEach(sectionRows) { product in
-                                    row(product, benchmark: benchmark, metric: metric)
-                                        .padding(.vertical, 9)
-                                    Divider()
-                                }
-                            }
-                        }
+                        let architecture = rows.filter { ArchitectureBoard.full($0.id,fitValues) }
+                        let remaining = rows.filter { !ArchitectureBoard.full($0.id,fitValues) }
+                        agentSection("Architecture", items: architecture, benchmark: benchmark, metric: metric, highlight: .mint)
+                        agentSection("★  Избранное", items: remaining.filter { store.prefs.pins.contains($0.id) }, benchmark: benchmark, metric: metric, highlight: .yellow)
+                        agentSection("Leaderboard", items: remaining.filter { !store.prefs.pins.contains($0.id) && $0.result(benchmark,wonder:store.prefs.wonder) != nil }, benchmark: benchmark, metric: metric)
+                        agentSection("Discovery", items: remaining.filter { !store.prefs.pins.contains($0.id) && $0.result(benchmark,wonder:store.prefs.wonder) == nil }, benchmark: benchmark, metric: metric)
+                        if !models && store.prefs.personal { discoveredRepos }
                     }
                 }.id(benchmark.rawValue + String(metric))
             }
         }.padding(.horizontal, 16).background(Color.black)
+    }
+    private var discoveredRepos: some View {
+        VStack(alignment:.leading,spacing:8) {
+            HStack {
+                Text("Momentum · кандидаты").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button { Task { await store.refreshMonitor(force:true) } } label: { Image(systemName:"arrow.clockwise") }
+                    .disabled(store.monitorBusy).accessibilityLabel("Обновить Discovery")
+            }.padding(.vertical,8)
+            if let date = store.monitor?.date { Text(date.formatted(date:.abbreviated,time:.shortened)).font(.caption2).foregroundStyle(.secondary) }
+            if store.monitorBusy { ProgressView() }
+            if let error = store.monitorError { Text(error).font(.caption).foregroundStyle(.secondary) }
+            DisclosureGroup("Новые проекты · требуют проверки") {
+                ForEach(store.monitor?.candidates ?? [],id:\.full_name) { candidate in
+                    HStack {
+                        VStack(alignment:.leading,spacing:3) {
+                            if let url = URL(string:candidate.html_url),url.host == "github.com" {
+                                Link(candidate.name,destination:url).font(.subheadline.bold())
+                            } else { Text(candidate.name).font(.subheadline.bold()) }
+                            Text(candidate.full_name).font(.caption).foregroundStyle(.secondary)
+                            if let desc = candidate.description { Text(desc).font(.caption2).foregroundStyle(.secondary).lineLimit(2) }
+                        }
+                        Spacer()
+                        Button { store.addCustom(candidate.name,kind:.agent) } label: { Image(systemName:"plus.circle") }
+                            .accessibilityLabel("Добавить " + candidate.name)
+                    }.padding(.vertical,5)
+                }
+            }.font(.subheadline)
+        }.padding(.vertical,8)
+    }
+    @ViewBuilder private func agentSection(_ name:String, items:[Product], benchmark:Benchmark, metric:Int, highlight:Color = .secondary) -> some View {
+        if !items.isEmpty {
+            HStack {
+                Text(name).foregroundStyle(highlight)
+                Spacer()
+                Text(String(items.count)).foregroundStyle(.secondary)
+            }.font(.caption).padding(.vertical,10)
+            ForEach(items) { p in
+                row(p, benchmark:benchmark, metric:metric).padding(.vertical,9)
+                Divider()
+            }
+        }
     }
     private func benchmarkLabel(_ title: String, benchmark: Benchmark, selectable: Bool) -> some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -518,7 +579,7 @@ enum RadarSheet: Identifiable {
         List {
             if query.active {
                 HFMatches(query: query) { model in
-                    hfRow(model.entry, subtitle: model.summary)
+                    hfRow(model.entry, subtitle: model.summary + (query.fit ? (query.estimate(model).map { String(format:" · ~%.1f GB", $0) } ?? "") : ""))
                 }.id(query).id(searchRevision)
             } else {
             Section("Hot") {
@@ -597,6 +658,11 @@ enum RadarSheet: Identifiable {
                 Toggle("Muse Wonder", isOn: Binding(get: { store.prefs.wonder }, set: { store.prefs.wonder = $0; store.save() }))
                 Text("Оценки разных Eval не объединяются. Wonder сохраняла память между заданиями.").font(.caption)
             }
+            ArchitectureSettings()
+            Section("Models · Artificial Analysis") {
+                Stepper("Минимальный Score: " + String(minimumScore),value:$minimumScore,in:0...100)
+                Text("Price: USD за задачу AA. Value: Score/$, расчётная величина. Снимок v5.1, 18.12.2026. Нет данных — не включается в топ выбранной метрики.").font(.caption)
+            }
             Section("Возврат скрытых") {
                 ForEach(store.products.filter { store.prefs.hidden.contains($0.id) }) { p in
                     Button { store.prefs.hidden.remove(p.id); store.save() } label: { ProductLabel(product: p) }
@@ -667,6 +733,28 @@ struct ProductDetailView: View {
                         Picker("Конфигурация", selection: Binding(get: { store.prefs.wonder }, set: { store.prefs.wonder = $0; store.save() })) {
                             Text("Spark").tag(false); Text("Wonder").tag(true)
                         }.pickerStyle(.segmented)
+                    }
+                }
+                if product.kind == .agent {
+                    ArchitectureDetails(product:product)
+                    if let release = store.monitor?.releases[product.id] {
+                        Section("Momentum · релиз репозитория") {
+                            LabeledContent("Версия",value:release.tag_name)
+                            LabeledContent("Дата",value:release.published_at ?? "—")
+                            Text("Релиз репозитория не доказывает зрелость мобильного клиента и соответствие архитектуре.").font(.caption)
+                            if let url = release.html_url.flatMap({URL(string:$0)}),url.host == "github.com" { Link("Release notes ↗",destination:url) }
+                        }
+                    }
+                }
+                if product.kind == .model, let aa = AnalysisBoard.result(product) {
+                    Section("Artificial Analysis v5.1 · 18.12.26") {
+                        LabeledContent("Score",value:String(aa.score))
+                        LabeledContent("Reasoning",value:aa.mode)
+                        LabeledContent("Cost / Task",value:aa.cost.map { String(format:"$%.2f",$0) } ?? "—")
+                        LabeledContent("Score / $",value:aa.value.map { String(format:"%.1f",$0) } ?? "—")
+                        LabeledContent("Time / Task",value:"Нет данных")
+                        LabeledContent("Tokens / Task",value:"Нет данных")
+                        Link("Источник AA ↗",destination:AnalysisBoard.source)
                     }
                 }
                 if product.kind == .model, let result = ArenaBoard.snapshot[product.name] {
@@ -816,6 +904,7 @@ private struct HFControls: View {
                     filterTitle(query.scale.label, query.scale != .any)
                 }.fixedSize()
                 Spacer(minLength: 0)
+                Button { focused = false; sizeFirst = false; showFilters = true } label: { Image(systemName:"slider.horizontal.3") }.accessibilityLabel("Расширенные фильтры")
                 if query.active {
                     Button("Сбросить") { query = HFQuery(); focused = false }.fixedSize()
                 }
@@ -847,17 +936,17 @@ private struct HFMatches<Row: View>: View {
     @State private var loadedRevision = -1
     @State private var visibleCount = 10
     var body: some View {
-        Section("Hot") {
-            ForEach(results.prefix(visibleCount)) { model in row(model) }
+        Section("Результаты") {
+            ForEach(results.filter { query.includes($0) }.prefix(visibleCount)) { model in row(model) }
             if busy { ProgressView().frame(maxWidth: .infinity) }
             else if let error {
                 Text(error).font(.caption).foregroundStyle(.secondary)
                 Button("Повторить") { revision += 1 }
-            } else if results.isEmpty {
+            } else if results.filter({query.includes($0)}).isEmpty && next.isEmpty {
                 Text("Моделей не найдено. Измени название или фильтры.").foregroundStyle(.secondary)
-            } else if results.count > visibleCount || !next.isEmpty {
+            } else if results.filter({query.includes($0)}).count > visibleCount || !next.isEmpty {
                 Button("Показать ещё") {
-                    if results.count <= visibleCount { revision += 1 }
+                    if results.filter({query.includes($0)}).count <= visibleCount { revision += 1 }
                     visibleCount += 10
                 }
             }
@@ -879,7 +968,7 @@ private struct HFMatches<Row: View>: View {
                        link != url, link.path == "/api/models", HFClient.allowed(link) { links.append(link) }
                 }
                 try Task.checkCancellation()
-                results = HFTrendingModel.mergeHot(results + pages.flatMap { $0 })
+                results = query.ordered(results + pages.flatMap { $0 })
                 next = links
                 loadedRevision = revision
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
@@ -945,6 +1034,25 @@ private struct HFEditor: View {
                     if !term.isEmpty { Button { term = "" } label: { Image(systemName: "xmark.circle.fill") } }
                 }.padding(10).background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10)).padding(.horizontal)
                 List {
+                    Section("Устройство и формат") {
+                        Picker("Профиль",selection:$draft.hardware) {
+                            ForEach(["Mac M1","Lenovo","Custom"],id:\.self) { Text($0) }
+                        }.onChange(of:draft.hardware) { _, value in if value != "Custom" { draft.ram = 8 } }
+                        Stepper("RAM: " + String(draft.ram) + " GB",value:$draft.ram,in:4...128,step:4)
+                        Stepper("Резерв: " + String(draft.reserve) + " GB",value:$draft.reserve,in:0...16)
+                        Toggle("По оценке RAM",isOn:$draft.fit)
+                        Picker("Формат",selection:$draft.format) { ForEach(["All","GGUF","MLX","ONNX","Safetensors"],id:\.self) { Text($0) } }
+                        Picker("Runtime (формат)",selection:$draft.runtime) { ForEach(["All","Ollama","llama.cpp","MLX","LM Studio","ONNX"],id:\.self) { Text($0) } }
+                        Picker("Квантизация для оценки",selection:$draft.quant) { ForEach(["Q2","Q3","Q4","Q5","Q6","Q8","FP16"],id:\.self) { Text($0) } }
+                        Text("RAM — оценка весов и накладных расходов, без KV-cache. Runtime подбирает формат, а не гарантирует запуск. Для неизвестного размера RAM-фильтр исключает модель.").font(.caption)
+                    }
+                    Section("Возможности и порядок") {
+                        Toggle("Tool calling (тег HF)",isOn:$draft.toolCalling)
+                        Toggle("Reasoning (тег HF)",isOn:$draft.reasoning)
+                        Picker("Сортировка",selection:$draft.sort) {
+                            Text("Hot").tag("trendingScore"); Text("Popular").tag("downloads"); Text("New").tag("createdAt")
+                        }
+                    }
                     Section(draft.tasks.isEmpty ? "Любая задача · можно выбрать до 3" : "Выбрано " + String(draft.tasks.count) + " из 3") {
                         ForEach(HFUse.allCases.filter { item in
                             item != .any && (term.isEmpty || item.rawValue.localizedCaseInsensitiveContains(term) || item.tag?.localizedCaseInsensitiveContains(term) == true)
@@ -970,7 +1078,7 @@ private struct HFEditor: View {
             .navigationTitle(sizeFirst ? "Размер" : "Фильтры").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Сбросить") { draft.tasks = []; draft.scale = .any; term = "" } }
+                ToolbarItem(placement: .confirmationAction) { Button("Сбросить") { let name = draft.name; draft = HFQuery(name:name); term = "" } }
             }
         }
     }

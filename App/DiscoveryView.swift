@@ -154,3 +154,57 @@ struct DiscoveryView: View {
         }
     }
 }
+
+struct ArchitectureSettings: View {
+    @AppStorage("fit.preferences.v1") private var data = Data()
+    private var values:[String:Int] { (try? JSONDecoder().decode([String:Int].self,from:data)) ?? [:] }
+    private func binding(_ key:String, initial:Int, on:Int, off:Int) -> Binding<Bool> {
+        Binding(get:{ (values[key] ?? initial) == on },set:{ selected in
+            var next = values; next[key] = selected ? on : off
+            if let d = try? JSONEncoder().encode(next) { data = d }
+        })
+    }
+    var body: some View {
+        Section("Architecture · Hermes One") {
+            ForEach(ArchitectureCriterion.allCases,id:\.self) { key in
+                Toggle(key.rawValue,isOn:binding("arch/profile/" + key.rawValue,initial:1,on:1,off:-1))
+            }
+            Toggle("Только подтверждённые Stable",isOn:binding("stableOnly",initial:0,on:1,off:0))
+            Toggle("Показывать Beta",isOn:binding("beta",initial:0,on:1,off:0))
+            Text("Раздел Architecture появляется только при полной проверке каждого выбранного условия. Чек-лист находится в карточке агента.").font(.caption)
+        }
+    }
+}
+struct ArchitectureDetails: View {
+    let product:Product
+    @AppStorage("fit.preferences.v1") private var data = Data()
+    private var values:[String:Int] { (try? JSONDecoder().decode([String:Int].self,from:data)) ?? [:] }
+    private func binding(_ key:String) -> Binding<Int> {
+        Binding(get:{values[key] ?? 0},set:{ value in
+            var next = values; next[key] = value
+            if let d = try? JSONEncoder().encode(next) { data = d }
+        })
+    }
+    var body: some View {
+        Section("Architecture · Моя проверка") {
+            LabeledContent("Подтверждено",value:String(ArchitectureBoard.count(product.id,values)) + "/" + String(ArchitectureBoard.profile(values).count))
+            ForEach(ArchitectureBoard.profile(values),id:\.self) { criterion in
+                Picker(criterion.rawValue,selection:binding(ArchitectureBoard.key(product.id,criterion))) {
+                    Text("Не проверено").tag(0); Text("Да").tag(1); Text("Нет").tag(-1)
+                }
+            }
+            Picker("Зрелость",selection:binding("maturity/" + product.id)) {
+                Text("Не проверено").tag(0); Text("Stable").tag(1); Text("Beta").tag(2)
+            }
+            if let url = ArchitectureBoard.urls[product.id].flatMap({ URL(string:$0) }) { Link("Документация ↗",destination:url) }
+            Text("Отметки добавляет владелец после проверки. Они сохраняются на устройстве. Документация сама по себе не подтверждает полную автономность.").font(.caption)
+        }
+        Section("Возможности · снимок 01.01.27") {
+            ForEach(Need.allCases,id:\.self) { key in
+                let status = AgentFit.fact(product.id,key,values)
+                LabeledContent(key.rawValue,value:status == 1 ? "Да" : status == -1 ? "Нет" : "—")
+            }
+            if let code = AgentFit.sources[product.id],let url = URL(string:"https://apps.apple.com/app/id"+code) { Link("App Store ↗",destination:url) }
+        }
+    }
+}
